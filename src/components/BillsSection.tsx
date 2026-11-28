@@ -430,6 +430,7 @@ export function BillsSection({ showToast }: BillsSectionProps) {
     return (
       <BillsAnalytics
         bills={bills}
+        payments={payments}
         paidMap={paidByBill}
         onBack={() => setShowAnalytics(false)}
         onOpenParty={(name) => {
