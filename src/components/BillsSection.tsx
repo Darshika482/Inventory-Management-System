@@ -3,12 +3,14 @@ import {
   Banknote,
   Building2,
   CheckCircle2,
+  ChevronRight,
   FileText,
   Image as ImageIcon,
   Layers,
   Loader2,
   Maximize2,
   Pencil,
+  PieChart,
   Plus,
   ReceiptText,
   Search,
@@ -48,6 +50,9 @@ import { DateField } from './DateField';
 import { ImageViewer } from './ImageViewer';
 import { PhotoPicker } from './PhotoPicker';
 import { PremiumSelect } from './PremiumSelect';
+import { BillsAnalytics } from './BillsAnalytics';
+import { billFigures, formatRupees, formatShare, summarizeBills, type BillStatus } from '../lib/billStats';
+import { useBackDismiss } from '../lib/backGuard';
 
 interface BillsSectionProps {
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -91,7 +96,7 @@ function parseNum(value: string): number {
 }
 
 function formatMoney(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  return formatRupees(amount);
 }
 
 function formatDate(isoDate: string): string {
@@ -189,6 +194,8 @@ export function BillsSection({ showToast }: BillsSectionProps) {
   const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
   const [deletingPaymentId, setDeletingPaymentId] = useState<string | null>(null);
   const [viewingPhoto, setViewingPhoto] = useState<PhotoToView | null>(null);
+  const [showAnalytics, setShowAnalytics] = useState(false);
+  useBackDismiss(showAnalytics, () => setShowAnalytics(false));
 
   const [isFresh, setIsFresh] = useState(false);
 
@@ -258,23 +265,40 @@ export function BillsSection({ showToast }: BillsSectionProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bills, paidByBill]);
 
-  const filteredBills = useMemo(() => {
+  // The party picked (if any) — what the summary card totals.
+  const scopeBills = useMemo(
+    () => (firmFilter ? bills.filter((bill) => bill.firmName.trim() === firmFilter) : bills),
+    [bills, firmFilter]
+  );
+  const scopeTotals = useMemo(() => summarizeBills(scopeBills, paidByBill), [scopeBills, paidByBill]);
+
+  // Party + search, before the status filter, so each status chip can show its count.
+  const searchedBills = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return bills.filter((bill) => {
-      if (firmFilter && bill.firmName.trim() !== firmFilter) return false;
-      const balance = getBalance(bill);
-      if (statusFilter === 'due' && balance <= 0) return false;
-      if (statusFilter === 'paid' && balance > 0) return false;
-      if (!q) return true;
-      return (
+    if (!q) return scopeBills;
+    return scopeBills.filter(
+      (bill) =>
         bill.firmName.toLowerCase().includes(q) ||
         bill.billNo.toLowerCase().includes(q) ||
         bill.transportName.toLowerCase().includes(q) ||
         bill.lrNo.toLowerCase().includes(q)
-      );
-    });
+    );
+  }, [scopeBills, search]);
+
+  const statusCounts = useMemo(() => {
+    let due = 0;
+    for (const bill of searchedBills) if (getBalance(bill) > 0) due += 1;
+    return { all: searchedBills.length, due, paid: searchedBills.length - due };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bills, search, statusFilter, firmFilter, paidByBill]);
+  }, [searchedBills, paidByBill]);
+
+  const filteredBills = useMemo(() => {
+    if (statusFilter === 'all') return searchedBills;
+    return searchedBills.filter((bill) =>
+      statusFilter === 'due' ? getBalance(bill) > 0 : getBalance(bill) <= 0
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchedBills, statusFilter, paidByBill]);
 
   // Long lists draw their first bills only; totals still use them all.
   const shownBills = useShowMore(filteredBills, `${search}|${statusFilter}|${firmFilter}`);
@@ -402,95 +426,165 @@ export function BillsSection({ showToast }: BillsSectionProps) {
     );
   }
 
+  if (showAnalytics) {
+    return (
+      <BillsAnalytics
+        bills={bills}
+        paidMap={paidByBill}
+        onBack={() => setShowAnalytics(false)}
+        onOpenParty={(name) => {
+          setFirmFilter(name);
+          setSearch('');
+          setStatusFilter('all');
+          setView('bills');
+          setShowAnalytics(false);
+        }}
+        onOpenStatus={(status) => {
+          setFirmFilter(null);
+          setSearch('');
+          setStatusFilter(status);
+          setView('bills');
+          setShowAnalytics(false);
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="@container flex-1 overflow-y-auto bg-[#F8FAFC] p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 md:p-8 space-y-4 sm:space-y-5 font-sans text-slate-900 selection:bg-amber-500 selection:text-white">
-      {/* View tabs + filters */}
-      <div className="flex flex-col gap-2 @xl:gap-3">
-        <div className="flex flex-wrap items-center gap-2 @xl:gap-3">
-          <div className="flex rounded-lg bg-slate-100 p-0.5">
-            {(
-              [
-                { key: 'bills' as const, label: 'Bills', shortLabel: 'Bills' },
-                { key: 'firms' as const, label: 'Party-wise total', shortLabel: 'By party' },
-              ]
-            ).map(({ key, label, shortLabel }) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setView(key)}
-                className={`px-3 py-2 @xl:px-4 text-sm rounded-md font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                  view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <span className="@xl:hidden">{shortLabel}</span>
-                <span className="hidden @xl:inline">{label}</span>
-              </button>
-            ))}
-          </div>
-          {/* Kept together so a narrow screen wraps both to the next line, not one */}
-          <div className="ml-auto flex items-center gap-2 @xl:gap-3">
-            {partiesWithDues.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setCombinedPayFirm(firmFilterHasDues ? firmFilter : '')}
-                title="Pay several bills of one party with a single payment"
-                className="shrink-0 flex items-center gap-1.5 px-3 py-2 @xl:px-4 @xl:py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold whitespace-nowrap shadow-xs cursor-pointer transition-all"
-              >
-                <Layers className="h-4 w-4" />
-                <span className="@xl:hidden">Pay many</span>
-                <span className="hidden @xl:inline">Pay bills together</span>
-              </button>
-            )}
+    <div className="@container flex-1 overflow-y-auto bg-[#F8FAFC] p-3 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 md:p-8 font-sans text-slate-900 selection:bg-amber-500 selection:text-white">
+      <div className="space-y-3 @xl:space-y-4">
+      {/* Summary: what is billed, paid and left — for the party picked, or everyone */}
+      {bills.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 truncate text-sm font-bold text-slate-500">
+              {firmFilter ? firmFilter : 'All party bills'}
+            </h2>
             <button
               type="button"
-              onClick={() => setIsAddBillOpen(true)}
-              className="shrink-0 flex items-center gap-1.5 px-3 py-2 @xl:px-4 @xl:py-2.5 bg-[#0F172A] hover:bg-slate-800 text-white rounded-lg text-sm font-bold whitespace-nowrap shadow-xs cursor-pointer transition-all"
+              onClick={() => setShowAnalytics(true)}
+              className="shrink-0 inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 text-sm font-bold text-[#0F172A] bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer transition-colors"
             >
-              <Plus className="h-4 w-4" />
-              Add bill
+              <PieChart className="h-4 w-4" />
+              Analytics
+              <ChevronRight className="h-4 w-4 text-slate-500" />
             </button>
           </div>
+          <dl className="mt-3 grid grid-cols-3 gap-3">
+            <SummaryFigure label="Total" value={formatMoney(scopeTotals.billed)} />
+            <SummaryFigure label="Paid" value={formatMoney(scopeTotals.paid)} tone="emerald" />
+            <SummaryFigure
+              label="Left to pay"
+              value={formatMoney(scopeTotals.left)}
+              tone={scopeTotals.left > 0 ? 'red' : 'default'}
+            />
+          </dl>
+          <PaidMeter share={scopeTotals.paidShare} className="mt-3" />
+          <p className="mt-1.5 text-xs text-slate-500">
+            {formatShare(scopeTotals.paidShare)} paid · {scopeTotals.dueCount}{' '}
+            {scopeTotals.dueCount === 1 ? 'bill' : 'bills'} with payment left · {scopeTotals.paidCount} fully paid
+          </p>
+        </section>
+      )}
+
+      {/* Actions: the main job first */}
+      <div className={`grid gap-2 ${partiesWithDues.length > 0 ? 'grid-cols-2' : 'grid-cols-1'} @xl:flex @xl:justify-end`}>
+        <button
+          type="button"
+          onClick={() => setIsAddBillOpen(true)}
+          className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#0F172A] hover:bg-slate-800 text-white rounded-xl text-sm font-bold whitespace-nowrap shadow-xs cursor-pointer transition-colors @xl:order-2"
+        >
+          <Plus className="h-4 w-4" />
+          Add bill
+        </button>
+        {partiesWithDues.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setCombinedPayFirm(firmFilterHasDues ? firmFilter : '')}
+            title="Pay several bills of one party with a single payment"
+            className="flex items-center justify-center gap-1.5 px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl text-sm font-bold whitespace-nowrap cursor-pointer transition-colors @xl:order-1"
+          >
+            <Layers className="h-4 w-4" />
+            <span className="@xl:hidden">Pay many</span>
+            <span className="hidden @xl:inline">Pay bills together</span>
+          </button>
+        )}
+      </div>
+
+      {/* View tabs + filters */}
+      <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 @xl:inline-grid @xl:w-auto @xl:self-start">
+          {(
+            [
+              { key: 'bills' as const, label: 'Bills', count: bills.length },
+              { key: 'firms' as const, label: 'By party', count: firmSummaries.length },
+            ]
+          ).map(({ key, label, count }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setView(key)}
+              className={`px-4 py-2 text-sm rounded-lg font-semibold cursor-pointer transition-colors whitespace-nowrap ${
+                view === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {label}
+              <span className={`ml-1.5 text-xs ${view === key ? 'text-slate-500' : 'text-slate-400'}`}>{count}</span>
+            </button>
+          ))}
         </div>
 
         {view === 'bills' && (
           <div className="flex flex-col @xl:flex-row @xl:items-center gap-2">
             <div className="relative w-full @xl:max-w-xs">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <input
                 type="text"
                 placeholder="Search party or bill number..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="bg-white border border-slate-200 rounded-lg pl-8 pr-3 py-2 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 w-full transition-all"
+                className="bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-base text-slate-900 placeholder-slate-400 focus:outline-none focus:border-amber-500 w-full transition-all"
               />
             </div>
-            <div className="flex rounded-lg bg-slate-50 p-0.5 border border-slate-200 w-full @xl:w-auto">
+            <div className="flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Filter bills">
               {(
                 [
-                  { key: 'all' as const, label: 'All' },
-                  { key: 'due' as const, label: 'Payment left' },
-                  { key: 'paid' as const, label: 'Fully paid' },
+                  { key: 'all' as const, label: 'All', count: statusCounts.all },
+                  { key: 'due' as const, label: 'Payment left', count: statusCounts.due },
+                  { key: 'paid' as const, label: 'Fully paid', count: statusCounts.paid },
                 ]
-              ).map(({ key, label }) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setStatusFilter(key)}
-                  className={`flex-1 @xl:flex-none px-2 py-2 @xl:px-3 text-xs @xl:text-sm rounded-md font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                    statusFilter === key
-                      ? 'bg-[#0F172A] text-white font-bold shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(({ key, label, count }) => {
+                const selected = statusFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setStatusFilter(key)}
+                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-full border font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                      selected
+                        ? 'bg-[#0F172A] border-[#0F172A] text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    {label}
+                    <span
+                      className={`min-w-5 px-1.5 rounded-full text-xs font-bold tabular-nums ${
+                        selected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
 
         {view === 'bills' && firmFilter && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full text-xs font-semibold max-w-full">
               <Building2 className="h-3 w-3 shrink-0" />
               <span className="truncate">{firmFilter}</span>
@@ -519,66 +613,58 @@ export function BillsSection({ showToast }: BillsSectionProps) {
 
       {/* Firms view */}
       {view === 'firms' && (
-        <div className="space-y-3">
+        <div className="space-y-3 @3xl:grid @3xl:grid-cols-2 @3xl:gap-4 @3xl:space-y-0">
           {firmSummaries.length === 0 ? (
-            <EmptyState onAdd={() => setIsAddBillOpen(true)} />
+            <div className="@3xl:col-span-2">
+              <EmptyState onAdd={() => setIsAddBillOpen(true)} />
+            </div>
           ) : (
             firmSummaries.map((firm) => {
               const due = Math.max(0, firm.purchased - firm.paid);
+              const share = firm.purchased > 0 ? firm.paid / firm.purchased : 0;
               return (
                 <div
                   key={firm.name}
-                  className="bg-white border border-slate-200 rounded-xl shadow-xs hover:border-amber-300 transition-colors overflow-hidden"
+                  className="bg-white border border-slate-200 rounded-2xl shadow-xs hover:border-slate-300 transition-colors overflow-hidden flex flex-col"
                 >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFirmFilter(firm.name);
-                    setView('bills');
-                  }}
-                  className="w-full text-left p-4 cursor-pointer"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-base font-bold text-slate-900 truncate">{firm.name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {firm.billCount} {firm.billCount === 1 ? 'bill' : 'bills'}
-                      </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFirmFilter(firm.name);
+                      setStatusFilter('all');
+                      setView('bills');
+                    }}
+                    className="flex w-full flex-1 flex-col text-left p-4 cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-base font-bold text-slate-900 truncate">{firm.name}</p>
+                        <p className="text-sm text-slate-500 mt-0.5">
+                          {firm.billCount} {firm.billCount === 1 ? 'bill' : 'bills'}
+                          {firm.dueCount > 0 && ` · ${firm.dueCount} with payment left`}
+                        </p>
+                      </div>
+                      <StatusChip status={due <= 0 ? 'paid' : firm.paid > 0 ? 'part' : 'unpaid'} />
                     </div>
-                    {due > 0 ? (
-                      <span className="shrink-0 px-2.5 py-1 text-xs font-bold rounded-full bg-red-50 text-red-700 border border-red-200">
-                        Left: {formatMoney(due)}
-                      </span>
-                    ) : (
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0]">
-                        <CheckCircle2 className="h-3 w-3" />
-                        Fully paid
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-4 mt-3 pt-3 border-t border-slate-100 text-sm">
-                    <div>
-                      <p className="text-xs text-slate-500">Bought</p>
-                      <p className="font-bold text-slate-900 tabular-nums">{formatMoney(firm.purchased)}</p>
+                    <dl className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-3">
+                      <SummaryFigure label="Bought" value={formatMoney(firm.purchased)} />
+                      <SummaryFigure label="Paid" value={formatMoney(firm.paid)} tone="emerald" />
+                      <SummaryFigure label="Left" value={formatMoney(due)} tone={due > 0 ? 'red' : 'muted'} />
+                    </dl>
+                    {due > 0 && firm.paid > 0 && <PaidMeter share={share} className="mt-3" />}
+                  </button>
+                  {firm.dueCount > 1 && (
+                    <div className="px-4 pb-4">
+                      <button
+                        type="button"
+                        onClick={() => setCombinedPayFirm(firm.name)}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-sm font-bold cursor-pointer transition-colors"
+                      >
+                        <Layers className="h-4 w-4" />
+                        Pay {firm.dueCount} bills together
+                      </button>
                     </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Paid</p>
-                      <p className="font-bold text-emerald-700 tabular-nums">{formatMoney(firm.paid)}</p>
-                    </div>
-                  </div>
-                </button>
-                {firm.dueCount > 1 && (
-                  <div className="px-4 pb-4">
-                    <button
-                      type="button"
-                      onClick={() => setCombinedPayFirm(firm.name)}
-                      className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold cursor-pointer transition-colors"
-                    >
-                      <Layers className="h-4 w-4" />
-                      Pay {firm.dueCount} bills together
-                    </button>
-                  </div>
-                )}
+                  )}
                 </div>
               );
             })
@@ -595,26 +681,25 @@ export function BillsSection({ showToast }: BillsSectionProps) {
                 {bills.length === 0 ? (
                   <EmptyState onAdd={() => setIsAddBillOpen(true)} />
                 ) : (
-                  <div className="p-8 text-center text-slate-400 text-sm bg-white border border-slate-200 rounded-xl">
+                  <div className="p-8 text-center text-slate-400 text-sm bg-white border border-slate-200 rounded-2xl">
                     No bills match your search or filter.
                   </div>
                 )}
               </div>
             ) : (
               shownBills.visible.map((bill) => {
-                const paid = getPaid(bill.id);
-                const balance = getBalance(bill);
+                const figures = billFigures(bill, paidByBill);
                 return (
                   <motion.div
                     key={bill.id}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden flex flex-col"
+                    className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden flex flex-col"
                   >
                     <button
                       type="button"
                       onClick={() => setDetailBillId(bill.id)}
-                      className="text-left p-4 flex-1 cursor-pointer hover:bg-slate-50/60 transition-colors"
+                      className="flex flex-1 flex-col text-left p-4 cursor-pointer hover:bg-slate-50/60 transition-colors"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
@@ -623,52 +708,37 @@ export function BillsSection({ showToast }: BillsSectionProps) {
                             Bill {bill.billNo || '—'} · {formatDate(bill.billDate)}
                           </p>
                         </div>
-                        {balance > 0 ? (
-                          <span className="shrink-0 px-2.5 py-1 text-xs font-bold rounded-full bg-red-50 text-red-700 border border-red-200">
-                            Left: {formatMoney(balance)}
-                          </span>
-                        ) : (
-                          <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full bg-[#DCFCE7] text-[#166534] border border-[#BBF7D0]">
-                            <CheckCircle2 className="h-3 w-3" />
-                            Fully paid
-                          </span>
-                        )}
+                        <StatusChip status={figures.status} />
                       </div>
-                      <div className="mt-3 pt-3 border-t border-slate-100 text-sm">
-                        <div className="grid grid-cols-2 gap-3">
-                          <div className="min-w-0">
-                            <p className="text-xs text-slate-500">Bill amount</p>
-                            <p className="font-bold text-slate-900 tabular-nums truncate">
-                              {formatMoney(bill.netAmount)}
-                            </p>
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs text-slate-500">Paid</p>
-                            <p className="font-bold text-emerald-700 tabular-nums truncate">
-                              {formatMoney(paid)}
-                            </p>
-                          </div>
-                        </div>
-                        {bill.transportName && (
-                          <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 min-w-0">
-                            <Truck className="h-3.5 w-3.5 shrink-0" />
-                            <span className="font-semibold text-slate-700 truncate">
-                              {bill.transportName}
-                            </span>
-                          </p>
-                        )}
-                      </div>
+                      <dl className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-3 gap-3">
+                        <SummaryFigure label="Bill amount" value={formatMoney(figures.billed)} />
+                        <SummaryFigure label="Paid" value={formatMoney(figures.paid)} tone={figures.paid > 0 ? 'emerald' : 'muted'} />
+                        <SummaryFigure label="Left" value={formatMoney(figures.left)} tone={figures.left > 0 ? 'red' : 'muted'} />
+                      </dl>
+                      {figures.status === 'part' && (
+                        <PaidMeter share={figures.billed > 0 ? figures.paid / figures.billed : 0} className="mt-3" />
+                      )}
                     </button>
-                    {balance > 0 && (
-                      <div className="px-4 pb-4">
-                        <button
-                          type="button"
-                          onClick={() => setPaymentBillId(bill.id)}
-                          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold cursor-pointer transition-colors"
-                        >
-                          <Wallet className="h-4 w-4" />
-                          Add payment
-                        </button>
+                    {(bill.transportName || figures.left > 0) && (
+                      <div className="flex items-center gap-3 px-4 pb-4">
+                        <p className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-slate-500">
+                          {bill.transportName && (
+                            <>
+                              <Truck className="h-3.5 w-3.5 shrink-0" />
+                              <span className="font-semibold text-slate-600 truncate">{bill.transportName}</span>
+                            </>
+                          )}
+                        </p>
+                        {figures.left > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPaymentBillId(bill.id)}
+                            className="shrink-0 flex items-center justify-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-bold cursor-pointer transition-colors"
+                          >
+                            <Wallet className="h-4 w-4" />
+                            Add payment
+                          </button>
+                        )}
                       </div>
                     )}
                   </motion.div>
@@ -679,6 +749,7 @@ export function BillsSection({ showToast }: BillsSectionProps) {
           <ShowMoreButton hidden={shownBills.hidden} onMore={shownBills.showMore} />
         </>
       )}
+      </div>
 
       {/* Add / edit bill modal */}
       <BillFormModal
@@ -956,6 +1027,65 @@ export function BillsSection({ showToast }: BillsSectionProps) {
         }
       />
     </div>
+  );
+}
+
+const figureTones = {
+  default: 'text-slate-900',
+  emerald: 'text-emerald-700',
+  red: 'text-red-700',
+  muted: 'text-slate-400',
+};
+
+function SummaryFigure({
+  label,
+  value,
+  tone = 'default',
+}: {
+  label: string;
+  value: string;
+  tone?: keyof typeof figureTones;
+}) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-slate-500 truncate">{label}</dt>
+      <dd className={`text-sm @sm:text-base font-bold tabular-nums truncate ${figureTones[tone]}`}>{value}</dd>
+    </div>
+  );
+}
+
+/** How much of a bill (or of all bills) is paid, as a thin line. */
+function PaidMeter({ share, className = '' }: { share: number; className?: string }) {
+  const pct = Math.max(0, Math.min(1, share)) * 100;
+  return (
+    <div
+      className={`h-1.5 w-full overflow-hidden rounded-full bg-emerald-100 ${className}`}
+      role="meter"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+      aria-label="Paid so far"
+    >
+      <div className="h-full rounded-full bg-emerald-600" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+const statusChips: Record<BillStatus, { label: string; className: string }> = {
+  unpaid: { label: 'Unpaid', className: 'bg-red-50 text-red-700 border-red-200' },
+  part: { label: 'Part paid', className: 'bg-amber-50 text-amber-800 border-amber-200' },
+  paid: { label: 'Paid', className: 'bg-[#DCFCE7] text-[#166534] border-[#BBF7D0]' },
+};
+
+function StatusChip({ status }: { status: BillStatus }) {
+  const chip = statusChips[status];
+  return (
+    <span
+      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-full border whitespace-nowrap ${chip.className}`}
+    >
+      {status === 'paid' && <CheckCircle2 className="h-3 w-3" />}
+      {chip.label}
+    </span>
   );
 }
 
