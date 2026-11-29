@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountReceivable, accountStatement, buildCustomerAccount, planAccountPayment, type AccountPayment } from './account';
+import { accountReceivable, buildCustomerAccount, planAccountPayment, type AccountPayment } from './account';
 import type { ShopInvoice } from './types';
 
 let n = 0;
@@ -161,19 +161,5 @@ describe('planAccountPayment', () => {
     });
     expect(acc.total).toBe(400_00);
     expect(accountReceivable(acc)).toBe(400_00);
-  });
-});
-
-describe('accountStatement', () => {
-  it('lists every bill with something left, oldest first, and the total', () => {
-    const acc = buildCustomerAccount({
-      party: { openingBalance: 100_00 },
-      bills: [bill({ clientId: 'b', billDate: '2026-11-05', total: 50_00 }), bill({ clientId: 'a', billDate: '2026-11-01', total: 30_00 })],
-      payments: [],
-    });
-    const statement = accountStatement({ id: 'p1', name: ' Ramesh ' }, '9826012345', acc);
-    expect(statement.name).toBe('Ramesh');
-    expect(statement.bills.map((b) => b.clientId)).toEqual(['a', 'b']);
-    expect(statement.total).toBe(180_00);
   });
 });

@@ -42,6 +42,19 @@ function gstByRate(bill: ShopInvoice) {
   return Array.from(byRate.entries()).sort((a, b) => a[0] - b[0]);
 }
 
+/** "Transport: VRL Logistics  •  Bilty No: 45821  •  5 Nov 2026", or '' with no bilty. */
+export function biltyLine(bill: ShopInvoice): string {
+  const b = bill.bilty;
+  if (!b || (!b.biltyNo && !b.transportName)) return '';
+  return [
+    b.transportName ? `Transport: ${b.transportName}` : '',
+    b.biltyNo ? `Bilty No: ${b.biltyNo}` : '',
+    b.biltyDate ? formatBillDate(b.biltyDate) : '',
+  ]
+    .filter(Boolean)
+    .join('  •  ');
+}
+
 export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings): Promise<HTMLCanvasElement> {
   try {
     await document.fonts?.ready;
@@ -117,16 +130,25 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
 
   // --- Bill to ---
   y += 60;
-  roundRect(PAD, y, W - PAD * 2, bill.partyGstin ? 124 : 96, 18, SLATE_100);
+  const bilty = bill.billType === 'sale' ? biltyLine(bill) : '';
+  const billToH = 96 + (bill.partyGstin ? 28 : 0) + (bilty ? 36 : 0);
+  roundRect(PAD, y, W - PAD * 2, billToH, 18, SLATE_100);
   font(22, 600);
   text(bill.billType === 'purchase' ? 'SUPPLIER' : 'BILL TO', PAD + 28, y + 38, 'left', SLATE_500);
   font(32, 700);
   text(fit(bill.partyName || 'Cash Sale', W - PAD * 2 - 56), PAD + 28, y + 78);
+  let infoY = y + 78;
   if (bill.partyGstin) {
+    infoY += 32;
     font(24, 500);
-    text(`GSTIN: ${bill.partyGstin}`, PAD + 28, y + 110, 'left', SLATE_500);
+    text(`GSTIN: ${bill.partyGstin}`, PAD + 28, infoY, 'left', SLATE_500);
   }
-  y += (bill.partyGstin ? 124 : 96) + 44;
+  if (bilty) {
+    infoY += 36;
+    font(24, 600);
+    text(fit(bilty, W - PAD * 2 - 56), PAD + 28, infoY, 'left', NAVY);
+  }
+  y += billToH + 44;
 
   // --- Items table ---
   const col = { no: PAD + 20, item: PAD + 70, qty: 640, rate: 820, amount: W - PAD - 20 };

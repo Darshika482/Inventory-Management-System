@@ -1,24 +1,27 @@
 /**
- * Sending one customer their udhaar statement and their bills on WhatsApp,
- * from their account page. The shop picks the bills (the ones with udhaar
+ * Sending one customer their statement on WhatsApp, from their account page:
+ * one table of the chosen bills (date, bill no, items, transport / bilty,
+ * amount, paid, balance) with what is due and a QR to pay. A full copy of
+ * each bill can go after it. The shop picks the bills (the ones with udhaar
  * left are picked to start with), sees every page before sending, and sends
- * them as one PDF or as pictures.
+ * it as one PDF or as pictures.
  *
  * With the Android helper app the customer's chat opens by itself with the
  * file attached (pictures: one after another). Otherwise the phone's share
  * menu opens with the file(s): tap WhatsApp, then the customer.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckSquare, Download, Eye, FileText, Image as ImageIcon, MessageCircle, RefreshCw, Send, Square } from 'lucide-react';
+import { CheckSquare, Download, Eye, FileText, Image as ImageIcon, MessageCircle, RefreshCw, Send, Square, Truck } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { FormInput } from '../../components/FormInput';
 import { ImageViewer } from '../../components/ImageViewer';
-import { accountStatement, billDue, type CustomerAccount } from '../account';
+import { billDue, type CustomerAccount } from '../account';
 import { fetchSaleByClientId, uploadSharedBill } from '../db';
 import { billLabel, billTitle, formatBillDate, istToday } from '../fy';
 import { useT } from '../i18n';
 import { formatRupees } from '../money';
-import { billPage, packPdfFile, pageFile, statementPage, type PackPage } from '../share/accountPack';
+import { billPage, packPdfFile, pageFile, statementPages, type PackPage } from '../share/accountPack';
+import { buildStatement } from '../statement';
 import { downloadFile, shareFile, shareFiles } from '../share/shareBill';
 import {
   canOpenChatDirectly,
@@ -38,6 +41,15 @@ import { ActionButton, Segmented } from './ui';
 import { HelperInstallCard } from './WhatsAppHelper';
 
 type Format = 'pdf' | 'image';
+
+/** One page ready to show and send. */
+interface ShownPage {
+  page: PackPage;
+  url: string;
+  label: string;
+  /** What is due on it, for the helper's list. */
+  amount: number;
+}
 
 /** More bills than this in one go make a file too big for WhatsApp on a slow phone. */
 const MAX_BILLS = 30;
@@ -63,7 +75,8 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   const dueIds = useMemo(() => bills.filter((b) => billDue(b) > 0).map((b) => b.clientId), [bills]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [withStatement, setWithStatement] = useState(true);
+  // A full copy of each bill after the statement.
+  const [withCopies, setWithCopies] = useState(false);
   const [format, setFormat] = useState<Format>('pdf');
   const [direct, setDirect] = useState(() => canOpenChatDirectly());
   const [batchMissing, setBatchMissing] = useState(() => helperBatchMissing());
@@ -72,7 +85,7 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   const [viewing, setViewing] = useState<number | null>(null);
 
   // The pages for what is picked now, drawn one after another.
-  const [pages, setPages] = useState<PackPage[] | null>(null);
+  const [shown, setShown] = useState<ShownPage[] | null>(null);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [prepFailed, setPrepFailed] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -82,7 +95,7 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   const [linkFailed, setLinkFailed] = useState(false);
 
   const fullBills = useRef(new Map<string, Promise<ShopInvoice>>());
-  const pageCache = useRef(new Map<string, Promise<PackPage>>());
+  const partCache = useRef(new Map<string, Promise<PackPage[]>>());
   const previewUrls = useRef(new Map<string, string>());
   const uploads = useRef(new Map<string, Promise<string>>());
   const prepSeq = useRef(0);
@@ -94,7 +107,7 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
       return;
     }
     setSelected(new Set(dueIds.slice(0, MAX_BILLS)));
-    setWithStatement(owes);
+    setWithCopies(false);
     setFormat('pdf');
     setDirect(canOpenChatDirectly());
     setBatchMissing(helperBatchMissing());
@@ -106,7 +119,7 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   // Pictures for the preview are let go when the sheet closes or the customer changes.
   useEffect(() => {
     const urls = previewUrls.current;
-    const cache = pageCache.current;
+    const cache = partCache.current;
     const full = fullBills.current;
     const up = uploads.current;
     return () => {
@@ -119,17 +132,21 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   }, [open, party.id]);
 
   const picked = useMemo(() => bills.filter((b) => selected.has(b.clientId)), [bills, selected]);
-  const statement = useMemo(
-    () => accountStatement(party, whatsAppNumber(party.phone), account),
-    [party, account]
-  );
-  const showStatement = owes && withStatement;
-  /** What is being sent, in page order: statement, then the bills oldest first. */
-  const pageKeys = useMemo(() => {
-    const keys = showStatement ? [['statement', statement.total, statement.bills.length, today].join('|')] : [];
-    return [...keys, ...[...picked].reverse().map(billKey)];
-  }, [showStatement, statement, picked, today]);
-  const packKey = pageKeys.join('#');
+  // The bills oldest first, as in the statement.
+  const oldestFirst = useMemo(() => [...picked].reverse(), [picked]);
+  const hasStatement = picked.length > 0 || owes;
+  /** What is being sent, in order: the statement (one page or more), then each bill's copy if wanted. */
+  const partKeys = useMemo(() => {
+    const statementKey = [
+      'statement',
+      today,
+      account.total,
+      account.payments.length,
+      ...oldestFirst.map((b) => `${billKey(b)}|${b.bilty?.biltyNo ?? ''}|${b.bilty?.transportName ?? ''}`),
+    ].join('~');
+    return [...(hasStatement ? [statementKey] : []), ...(withCopies ? oldestFirst.map(billKey) : [])];
+  }, [today, account.total, account.payments.length, oldestFirst, hasStatement, withCopies]);
+  const packKey = partKeys.join('#');
 
   const fullBill = (bill: ShopInvoice): Promise<ShopInvoice> => {
     // A bill still on this phone already has its lines; the account list has none.
@@ -138,7 +155,8 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
     if (!full) {
       full = fetchSaleByClientId(bill.clientId).then((found) => {
         if (!found) throw new Error(t('loadFailed'));
-        return found;
+        // The list copy may know a newer bilty than the one fetched earlier.
+        return { ...found, bilty: bill.bilty ?? found.bilty };
       });
       fullBills.current.set(bill.clientId, full);
       full.catch(() => fullBills.current.delete(bill.clientId));
@@ -146,49 +164,68 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
     return full;
   };
 
-  const pageFor = (key: string): Promise<PackPage> => {
-    let page = pageCache.current.get(key);
-    if (!page) {
+  const partFor = (key: string): Promise<PackPage[]> => {
+    let part = partCache.current.get(key);
+    if (!part) {
       if (!settings) return Promise.reject(new Error(t('loadFailed')));
       const s = settings;
-      if (key.startsWith('statement|')) {
-        page = statementPage(statement, s, today);
+      if (key.startsWith('statement~')) {
+        part = Promise.all(oldestFirst.map(fullBill)).then((full) =>
+          statementPages(buildStatement({ party, account, bills: full }), s, today)
+        );
       } else {
         const bill = picked.find((b) => billKey(b) === key);
-        page = bill ? fullBill(bill).then((full) => billPage(full, s)) : Promise.reject(new Error(t('loadFailed')));
+        part = bill ? fullBill(bill).then(async (full) => [await billPage(full, s)]) : Promise.reject(new Error(t('loadFailed')));
       }
-      pageCache.current.set(key, page);
-      page.catch(() => pageCache.current.delete(key));
+      partCache.current.set(key, part);
+      part.catch(() => partCache.current.delete(key));
     }
-    return page;
+    return part;
   };
 
-  // Draws the pages for what is picked (one at a time: a phone has little memory).
+  // Draws the pages for what is picked (one part at a time: a phone has little memory).
   useEffect(() => {
     if (!open || !settings) return;
     const seq = ++prepSeq.current;
-    setPages(null);
+    setShown(null);
     setPdf(null);
     setLink(null);
     setLinkFailed(false);
     setPrepFailed(false);
-    setProgress({ done: 0, total: pageKeys.length });
-    if (pageKeys.length === 0) {
-      setPages([]);
+    setProgress({ done: 0, total: partKeys.length });
+    if (partKeys.length === 0) {
+      setShown([]);
       return;
     }
     // A short wait while bills are being ticked, so each tap does not start drawing.
     const timer = window.setTimeout(async () => {
-      const out: PackPage[] = [];
+      const out: ShownPage[] = [];
       try {
-        for (const key of pageKeys) {
-          const page = await pageFor(key);
+        for (const key of partKeys) {
+          const part = await partFor(key);
           if (seq !== prepSeq.current) return;
-          if (!previewUrls.current.has(key)) previewUrls.current.set(key, URL.createObjectURL(page.blob));
-          out.push(page);
-          setProgress({ done: out.length, total: pageKeys.length });
+          const bill = key.startsWith('statement~') ? null : picked.find((b) => billKey(b) === key);
+          part.forEach((page, i) => {
+            const urlKey = `${key}#${page.key}`;
+            let url = previewUrls.current.get(urlKey);
+            if (!url) {
+              url = URL.createObjectURL(page.blob);
+              previewUrls.current.set(urlKey, url);
+            }
+            out.push({
+              page,
+              url,
+              label: bill
+                ? t('sendBillsCopyLabel', { bill: billLabel(bill.billNumber) ?? t('numberOnUpload') })
+                : part.length > 1
+                  ? t('sendStatementPart', { n: i + 1, total: part.length })
+                  : t('sendStatement'),
+              amount: bill ? billDue(bill) || bill.total : Math.max(0, account.total),
+            });
+          });
+          setProgress({ done: partKeys.indexOf(key) + 1, total: partKeys.length });
         }
-        setPages(out);
+        setShown(out);
       } catch (err) {
         if (seq !== prepSeq.current) return;
         console.warn('The pages to send could not be made:', err);
@@ -198,6 +235,8 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, settings, packKey, retry]);
+
+  const pages = useMemo(() => shown?.map((p) => p.page) ?? null, [shown]);
 
   // The PDF is made as soon as the pages are, so the tap shares it at once.
   useEffect(() => {
@@ -233,20 +272,17 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   };
 
   /** Pictures for the helper: each one online, then the list it goes through (same chat each time). */
-  const uploadPictureList = async (list: PackPage[], to: string | null): Promise<string> => {
-    const urls = await Promise.all(list.map((page) => upload(`img|${page.key}`, pageFile(page))));
+  const uploadPictureList = async (list: ShownPage[], to: string | null): Promise<string> => {
+    const urls = await Promise.all(list.map(({ page }) => upload(`img|${packKey}|${page.key}`, pageFile(page))));
     const json = helperBatchList(
-      list.map((page, i) => {
-        const bill = page.key === 'statement' ? null : picked.find((b) => b.clientId === page.key);
-        return {
-          name: bill ? `${party.name} · ${billLabel(bill.billNumber) ?? t('numberOnUpload')}` : `${party.name} · ${t('sendStatement')}`,
-          number: to,
-          url: urls[i],
-          fileName: page.fileName,
-          mimeType: 'image/jpeg',
-          amount: formatRupees(bill ? billDue(bill) || bill.total : statement.total),
-        };
-      })
+      list.map((item, i) => ({
+        name: `${party.name} · ${item.label}`,
+        number: to,
+        url: urls[i],
+        fileName: item.page.fileName,
+        mimeType: 'image/jpeg',
+        amount: formatRupees(item.amount),
+      }))
     );
     return uploadSharedBill(new File([json], 'Akshay-Traders-Account.json', { type: 'application/json' }));
   };
@@ -254,12 +290,12 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
   // With the helper, the file goes online ahead too.
   const linkKey = `${format}#${packKey}#${number ?? ''}`;
   useEffect(() => {
-    if (!direct || !pages || pages.length === 0) return;
+    if (!direct || !shown || !pages || pages.length === 0) return;
     if (format === 'image' && !batch) return;
     if (format === 'pdf' && !pdf) return;
     let cancelled = false;
     setLinkFailed(false);
-    const ready = format === 'pdf' ? upload(`pdf|${packKey}`, pdf as File) : uploadPictureList(pages, number);
+    const ready = format === 'pdf' ? upload(`pdf|${packKey}`, pdf as File) : uploadPictureList(shown, number);
     ready
       .then((url) => !cancelled && setLink({ key: linkKey, url }))
       .catch(() => !cancelled && setLinkFailed(true));
@@ -346,8 +382,9 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
       return next;
     });
 
-  const pageCount = pageKeys.length;
-  const preparing = pageCount > 0 && pages === null && !prepFailed;
+  // Known once the pages are drawn (a long statement takes more than one).
+  const pageCount = pages?.length ?? partKeys.length;
+  const preparing = partKeys.length > 0 && pages === null && !prepFailed;
   const readyToSend =
     pages !== null &&
     pages.length > 0 &&
@@ -357,7 +394,9 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
 
   const sendLabel =
     format === 'pdf'
-      ? t('sendBillsPdf', { n: pageCount })
+      ? pageCount === 1
+        ? t('sendBillsPdfOne')
+        : t('sendBillsPdf', { n: pageCount })
       : pageCount === 1
         ? t('sendBillsImageOne')
         : t('sendBillsImages', { n: pageCount });
@@ -387,23 +426,10 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
       <div className="space-y-4" data-testid="send-account-bills">
         {/* What goes in: the statement, and which bills. */}
         <section className="space-y-2">
-          {owes && (
-            <label className="flex min-h-14 items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={withStatement}
-                onChange={() => setWithStatement((v) => !v)}
-                className="h-5 w-5 accent-emerald-600 shrink-0"
-                data-testid="send-statement"
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block text-base font-bold text-slate-900">{t('sendStatement')}</span>
-                <span className="block text-sm text-slate-600 leading-snug">
-                  {t('sendStatementHint', { n: statement.bills.length, amount: formatRupees(statement.total) })}
-                </span>
-              </span>
-            </label>
-          )}
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2.5">
+            <p className="text-base font-bold text-slate-900">{t('sendStatement')}</p>
+            <p className="text-sm text-slate-600 leading-snug">{t('sendStatementTableHint')}</p>
+          </div>
 
           <div className="flex items-center justify-between gap-2 pt-1">
             <p className="text-sm font-bold text-slate-700">
@@ -451,6 +477,16 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
                       <span className="min-w-0 flex-1">
                         <span className="block text-base font-bold text-slate-900 truncate">{billTitle(bill) ?? t('numberOnUpload')}</span>
                         <span className="block text-sm text-slate-500">{formatBillDate(bill.billDate)}</span>
+                        {bill.bilty && (
+                          <span className="flex items-center gap-1 text-xs font-semibold text-slate-600 truncate">
+                            <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <span className="truncate">
+                              {[bill.bilty.biltyNo ? t('biltyNoShort', { no: bill.bilty.biltyNo }) : '', bill.bilty.transportName]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </span>
+                        )}
                       </span>
                       <span className="shrink-0 text-right">
                         <span className="block text-base font-extrabold tabular-nums text-slate-900">{formatRupees(bill.total)}</span>
@@ -467,6 +503,21 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
                 );
               })}
             </ul>
+          )}
+          {picked.length > 0 && (
+            <label className="flex min-h-12 items-center gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={withCopies}
+                onChange={() => setWithCopies((v) => !v)}
+                className="h-5 w-5 accent-emerald-600 shrink-0"
+                data-testid="send-with-copies"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-bold text-slate-900">{t('sendBillsWithCopies')}</span>
+                <span className="block text-xs text-slate-500">{t('sendBillsWithCopiesHint')}</span>
+              </span>
+            </label>
           )}
         </section>
 
@@ -522,35 +573,26 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
               />
             </div>
           )}
-          {pages && pages.length > 0 && (
+          {shown && shown.length > 0 && (
             <ol className="grid grid-cols-2 @lg:grid-cols-3 gap-2" data-testid="send-preview">
-              {pages.map((page, i) => {
-                const url = previewUrls.current.get(pageKeys[i]);
-                const bill = page.key === 'statement' ? null : picked.find((b) => b.clientId === page.key);
-                const label = bill ? (billLabel(bill.billNumber) ?? t('numberOnUpload')) : t('sendStatement');
-                return (
-                  <li key={pageKeys[i]}>
-                    <button
-                      type="button"
-                      onClick={() => setViewing(i)}
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 overflow-hidden text-left cursor-pointer hover:border-emerald-400"
-                      aria-label={t('sendBillsViewPage', { n: i + 1, name: label })}
-                    >
-                      {url ? (
-                        <img src={url} alt="" className="w-full h-44 object-cover object-top bg-white" />
-                      ) : (
-                        <div className="h-44 bg-slate-100" />
-                      )}
-                      <span className="flex items-center justify-between gap-2 px-2 py-1.5 border-t border-slate-200 bg-white">
-                        <span className="min-w-0 truncate text-xs font-bold text-slate-800">{label}</span>
-                        <span className="shrink-0 text-xs font-semibold text-slate-400">
-                          {format === 'pdf' ? t('sendBillsPage', { n: i + 1 }) : i + 1}
-                        </span>
+              {shown.map((item, i) => (
+                <li key={`${item.page.key}-${i}`}>
+                  <button
+                    type="button"
+                    onClick={() => setViewing(i)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 overflow-hidden text-left cursor-pointer hover:border-emerald-400"
+                    aria-label={t('sendBillsViewPage', { n: i + 1, name: item.label })}
+                  >
+                    <img src={item.url} alt="" className="w-full h-44 object-cover object-top bg-white" />
+                    <span className="flex items-center justify-between gap-2 px-2 py-1.5 border-t border-slate-200 bg-white">
+                      <span className="min-w-0 truncate text-xs font-bold text-slate-800">{item.label}</span>
+                      <span className="shrink-0 text-xs font-semibold text-slate-400">
+                        {format === 'pdf' ? t('sendBillsPage', { n: i + 1 }) : i + 1}
                       </span>
-                    </button>
-                  </li>
-                );
-              })}
+                    </span>
+                  </button>
+                </li>
+              ))}
             </ol>
           )}
         </section>
@@ -599,9 +641,9 @@ export function SendAccountBillsSheet({ open, onClose, party, account, settings,
       </div>
 
       <ImageViewer
-        open={viewing !== null && Boolean(pages?.[viewing])}
-        src={viewing !== null ? (previewUrls.current.get(pageKeys[viewing]) ?? null) : null}
-        title={viewing !== null ? t('sendBillsPage', { n: viewing + 1 }) : undefined}
+        open={viewing !== null && Boolean(shown?.[viewing])}
+        src={viewing !== null ? (shown?.[viewing]?.url ?? null) : null}
+        title={viewing !== null ? (shown?.[viewing]?.label ?? t('sendBillsPage', { n: viewing + 1 })) : undefined}
         subtitle={party.name}
         downloadName={viewing !== null ? pages?.[viewing]?.fileName.replace(/\.jpg$/, '') : undefined}
         onClose={() => setViewing(null)}

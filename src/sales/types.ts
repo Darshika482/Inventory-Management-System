@@ -126,4 +126,15 @@ export interface ShopInvoice {
   lines: ShopInvoiceLine[];
   syncState: SyncState;
   syncError?: string;
+  /** Which transport the goods went by (supabase/shop/19-sale-bilty.sql); empty: none yet. */
+  bilty?: SaleBilty | null;
+}
+
+/** The bilty (lorry receipt) for goods sent to the customer. */
+export interface SaleBilty {
+  biltyNo: string;
+  transportName: string;
+  /** YYYY-MM-DD, or '' when not known. */
+  biltyDate: string;
+  photoUrl: string | null;
 }

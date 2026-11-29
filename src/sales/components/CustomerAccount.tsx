@@ -5,7 +5,7 @@
  * the old balance, each payment towards it, and each bill with a balance.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, HandCoins, MessageCircle, Pencil, Phone, ReceiptText, User as UserIcon } from 'lucide-react';
+import { ChevronDown, ChevronUp, HandCoins, MessageCircle, Pencil, Phone, ReceiptText, Truck, User as UserIcon } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { describeDbError, type FriendlyError } from '../../lib/dbErrors';
@@ -15,7 +15,7 @@ import { billLabel, billTitle, formatBillDate } from '../fy';
 import { useT, type TranslationKey } from '../i18n';
 import { formatRupees } from '../money';
 import { listQueuedSales } from '../outbox';
-import type { ShopInvoice, ShopParty, ShopSettings } from '../types';
+import type { SaleBilty, ShopInvoice, ShopParty, ShopSettings } from '../types';
 import { ActionButton, LoadingState } from './ui';
 import { ReceiveAccountPaymentModal, type AccountPaymentDue } from './ReceivePayment';
 import { SendAccountBillsSheet } from './SendAccountBills';
@@ -28,6 +28,8 @@ export interface AccountBillDetail {
   onClose: () => void;
   /** A payment was received on the bill: its new paid amount. */
   onPaid: (clientId: string, paidAmount: number) => void;
+  /** The bill's bilty (transport) was added, changed or taken off. */
+  onBilty: (clientId: string, bilty: SaleBilty | null) => void;
 }
 
 interface CustomerAccountModalProps {
@@ -290,6 +292,7 @@ export function CustomerAccountModal({
               .catch(() => {});
             onChanged?.();
           },
+          onBilty: (clientId, bilty) => setBills((prev) => prev.map((b) => (b.clientId === clientId ? { ...b, bilty } : b))),
         })}
 
       <ReceiveAccountPaymentModal
@@ -447,6 +450,14 @@ function AccountBillRow({ bill, onOpen }: { bill: ShopInvoice; onOpen: () => voi
       <span className="min-w-0">
         <span className="block text-base font-bold text-slate-900 truncate">{billTitle(bill) ?? t('numberOnUpload')}</span>
         <span className="block text-sm text-slate-500">{formatBillDate(bill.billDate)}</span>
+        {bill.bilty && (
+          <span className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-slate-600 truncate">
+            <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="truncate">
+              {[bill.bilty.biltyNo ? t('biltyNoShort', { no: bill.bilty.biltyNo }) : '', bill.bilty.transportName].filter(Boolean).join(' · ')}
+            </span>
+          </span>
+        )}
       </span>
       <span className="shrink-0 text-right">
         <span className={`block text-base font-extrabold tabular-nums ${bill.status === 'cancelled' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>

@@ -170,38 +170,3 @@ export function planAccountPayment(account: CustomerAccount, amount: Paise): Pay
   }
   return pieces;
 }
-
-/**
- * The account as the udhaar statement sent on WhatsApp: old balance, every
- * bill with something left (oldest first), money paid on account, the total.
- */
-export function accountStatement(
-  party: Pick<ShopParty, 'id' | 'name'>,
-  phone: string | null,
-  account: CustomerAccount
-): {
-  key: string;
-  partyId: string;
-  name: string;
-  phone: string | null;
-  oldBalance: Paise;
-  bills: { clientId: string; billNumber: string | null; billDate: string; due: Paise }[];
-  billsDue: Paise;
-  paidOnAccount: Paise;
-  total: Paise;
-} {
-  const bills = account.parts.flatMap((part) =>
-    part.kind === 'bill' ? [{ clientId: part.clientId, billNumber: part.billNumber, billDate: part.billDate, due: part.due }] : []
-  );
-  return {
-    key: party.id,
-    partyId: party.id,
-    name: party.name.trim(),
-    phone,
-    oldBalance: account.oldBalance,
-    bills,
-    billsDue: account.billsDue,
-    paidOnAccount: account.paidOnAccount,
-    total: account.total,
-  };
-}

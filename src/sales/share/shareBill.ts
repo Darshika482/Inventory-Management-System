@@ -73,7 +73,7 @@ const billLinks = new Map<string, Promise<string>>();
  * that changed since (a payment received, cancelled) gets a fresh file.
  */
 export function billFileLink(bill: ShopInvoice, settings: ShopSettings, format: ShareFormat): Promise<string> {
-  const key = [format, bill.clientId, bill.total, bill.paidAmount, bill.status].join('|');
+  const key = [format, bill.clientId, bill.total, bill.paidAmount, bill.status, bill.bilty?.biltyNo ?? '', bill.bilty?.transportName ?? ''].join('|');
   let link = billLinks.get(key);
   if (!link) {
     link = makeBillFile(bill, settings, format).then(uploadSharedBill);

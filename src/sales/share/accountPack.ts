@@ -1,17 +1,17 @@
 /**
- * One customer's udhaar statement with their bills, to send on WhatsApp:
- * the statement page first (what they owe, every bill with something left,
- * a UPI QR), then each chosen bill. Sent as one PDF (every page in one file)
- * or as pictures. Browser only.
+ * One customer's statement to send on WhatsApp: the statement table (every
+ * chosen bill with its items, transport and bilty, what was paid and what is
+ * due, a UPI QR), and if wanted a full copy of each bill after it. Sent as one
+ * PDF (every page in one file) or as pictures. Browser only.
  */
-import type { DueReminder } from '../reminders';
+import type { Statement } from '../statement';
 import type { ShopInvoice, ShopSettings } from '../types';
 import { billFileName, drawBillCanvas } from './billImage';
-import { drawReminderCanvas } from './reminderImage';
+import { drawStatementPages } from './statementImage';
 
 /** One page, drawn: a JPEG (small enough for WhatsApp) and its size. */
 export interface PackPage {
-  /** 'statement', or the bill's clientId. */
+  /** 'statement-1', 'statement-2', ... or the bill's clientId. */
   key: string;
   blob: Blob;
   width: number;
@@ -36,9 +36,16 @@ async function toPage(canvas: HTMLCanvasElement, key: string, fileName: string):
   return page;
 }
 
-export async function statementPage(statement: DueReminder, settings: ShopSettings, today: string): Promise<PackPage> {
-  const canvas = await drawReminderCanvas(statement, settings, today, { statement: true });
-  return toPage(canvas, 'statement', `Akshay-Traders-Statement-${safeName(statement.name)}.jpg`);
+/** The statement table, one page or more. */
+export async function statementPages(statement: Statement, settings: ShopSettings, today: string): Promise<PackPage[]> {
+  const canvases = await drawStatementPages(statement, settings, today);
+  const name = safeName(statement.name);
+  const out: PackPage[] = [];
+  for (let i = 0; i < canvases.length; i++) {
+    const suffix = canvases.length > 1 ? `-${i + 1}` : '';
+    out.push(await toPage(canvases[i], `statement-${i + 1}`, `Akshay-Traders-Statement-${name}${suffix}.jpg`));
+  }
+  return out;
 }
 
 /** `bill` must have its lines. */
