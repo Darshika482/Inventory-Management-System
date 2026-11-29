@@ -24,11 +24,21 @@ const PAD = 64;
 /** More bills than this are summed up on one line, so the picture stays readable. */
 const MAX_BILL_ROWS = 8;
 
+export interface ReminderOptions {
+  /**
+   * The account statement sent with the bills: every bill with something left
+   * is listed (none summed up), under its own title.
+   */
+  statement?: boolean;
+}
+
 export async function drawReminderCanvas(
   reminder: DueReminder,
   settings: ShopSettings,
-  today: string
+  today: string,
+  options: ReminderOptions = {}
 ): Promise<HTMLCanvasElement> {
+  const statement = options.statement === true;
   try {
     await document.fonts?.ready;
   } catch {
@@ -37,7 +47,8 @@ export async function drawReminderCanvas(
 
   const draft = document.createElement('canvas');
   draft.width = W;
-  draft.height = 4000;
+  // Room for every bill row in a statement.
+  draft.height = 4000 + (statement ? reminder.bills.length * 66 : 0);
   const ctx = draft.getContext('2d');
   if (!ctx) throw new Error('This phone cannot draw the reminder.');
 
@@ -102,7 +113,7 @@ export async function drawReminderCanvas(
   // --- Title, date, greeting ---
   let y = headerH + 96;
   font(40, 800);
-  text('PAYMENT REMINDER', PAD, y);
+  text(statement ? 'ACCOUNT STATEMENT' : 'PAYMENT REMINDER', PAD, y);
   font(26, 500);
   text(formatBillDate(today), W - PAD, y, 'right', SLATE_500);
 
@@ -111,7 +122,10 @@ export async function drawReminderCanvas(
   text(fit(`Dear ${reminder.name},`, W - PAD * 2), PAD, y);
   y += 54;
   font(28, 500);
-  for (const line of wrap(`This is a reminder of the amount pending with ${shopName}. Please pay it at the earliest.`, W - PAD * 2)) {
+  const intro = statement
+    ? `Here is your account with ${shopName}: the amount pending and the bills behind it.`
+    : `This is a reminder of the amount pending with ${shopName}. Please pay it at the earliest.`;
+  for (const line of wrap(intro, W - PAD * 2)) {
     text(line, PAD, y, 'left', SLATE_500);
     y += 40;
   }
@@ -141,7 +155,8 @@ export async function drawReminderCanvas(
   };
 
   if (reminder.oldBalance !== 0) row('Old balance', formatRupees(reminder.oldBalance, true));
-  const shown = reminder.bills.length > MAX_BILL_ROWS ? reminder.bills.slice(0, MAX_BILL_ROWS - 1) : reminder.bills;
+  const shown =
+    !statement && reminder.bills.length > MAX_BILL_ROWS ? reminder.bills.slice(0, MAX_BILL_ROWS - 1) : reminder.bills;
   for (const bill of shown) {
     const label = billLabel(bill.billNumber);
     row(`Bill${label ? ` ${label}` : ''}  •  ${formatBillDate(bill.billDate)}`, formatRupees(bill.due, true));

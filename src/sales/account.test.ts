@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCustomerAccount, type AccountPayment } from './account';
+import { accountReceivable, accountStatement, buildCustomerAccount, planAccountPayment, type AccountPayment } from './account';
 import type { ShopInvoice } from './types';
 
 let n = 0;
@@ -104,5 +104,76 @@ describe('buildCustomerAccount', () => {
     const account = buildCustomerAccount({ party: { openingBalance: 2029_50 }, bills: [], payments: [] });
     expect(account.total).toBe(2029_50);
     expect(account.parts).toEqual([{ kind: 'old', amount: 2029_50 }]);
+  });
+});
+
+describe('planAccountPayment', () => {
+  const account = () =>
+    buildCustomerAccount({
+      party: { openingBalance: 500_00 },
+      bills: [
+        bill({ clientId: 'new', billDate: '2026-11-10', total: 800_00 }),
+        bill({ clientId: 'old', billDate: '2026-11-01', total: 300_00, paidAmount: 100_00 }),
+        bill({ clientId: 'paid', billDate: '2026-10-20', total: 400_00, paidAmount: 400_00 }),
+        // Still waiting to upload: no payment can go on it yet.
+        bill({ id: undefined, clientId: 'waiting', billDate: '2026-10-15', total: 50_00, syncState: 'pending' }),
+      ],
+      payments: [payment({ amount: 200_00 })],
+    });
+
+  it('goes to the old balance first, then the bills oldest first', () => {
+    const acc = account();
+    expect(acc.total).toBe(300_00 + 200_00 + 800_00 + 50_00);
+    expect(accountReceivable(acc)).toBe(1300_00);
+
+    const pieces = planAccountPayment(acc, 600_00);
+    expect(pieces).toEqual([
+      { kind: 'old', amount: 300_00 },
+      expect.objectContaining({ kind: 'bill', clientId: 'old', due: 200_00, amount: 200_00 }),
+      expect.objectContaining({ kind: 'bill', clientId: 'new', due: 800_00, amount: 100_00 }),
+    ]);
+    expect(pieces.reduce((sum, p) => sum + p.amount, 0)).toBe(600_00);
+  });
+
+  it('takes nothing more than can be received', () => {
+    const acc = account();
+    expect(planAccountPayment(acc, 1300_01)).toEqual([]);
+    expect(planAccountPayment(acc, 0)).toEqual([]);
+    expect(planAccountPayment(acc, 1300_00)).toHaveLength(3);
+  });
+
+  it('leaves out bills typed with only a name (no customer saved on them)', () => {
+    const acc = buildCustomerAccount({
+      party: { openingBalance: 0 },
+      bills: [bill({ clientId: 'named', partyId: null, total: 100_00 }), bill({ clientId: 'own', total: 70_00 })],
+      payments: [],
+    });
+    expect(acc.total).toBe(170_00);
+    expect(accountReceivable(acc)).toBe(70_00);
+    expect(planAccountPayment(acc, 70_00)).toEqual([expect.objectContaining({ clientId: 'own', amount: 70_00 })]);
+  });
+
+  it('never takes more than they owe when money paid on account is more than the old balance', () => {
+    const acc = buildCustomerAccount({
+      party: { openingBalance: 0 },
+      bills: [bill({ clientId: 'a', total: 500_00 })],
+      payments: [payment({ amount: 100_00 })],
+    });
+    expect(acc.total).toBe(400_00);
+    expect(accountReceivable(acc)).toBe(400_00);
+  });
+});
+
+describe('accountStatement', () => {
+  it('lists every bill with something left, oldest first, and the total', () => {
+    const acc = buildCustomerAccount({
+      party: { openingBalance: 100_00 },
+      bills: [bill({ clientId: 'b', billDate: '2026-11-05', total: 50_00 }), bill({ clientId: 'a', billDate: '2026-11-01', total: 30_00 })],
+      payments: [],
+    });
+    const statement = accountStatement({ id: 'p1', name: ' Ramesh ' }, '9826012345', acc);
+    expect(statement.name).toBe('Ramesh');
+    expect(statement.bills.map((b) => b.clientId)).toEqual(['a', 'b']);
+    expect(statement.total).toBe(180_00);
   });
 });
