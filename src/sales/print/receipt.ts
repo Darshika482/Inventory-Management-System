@@ -211,6 +211,15 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
   spaced({ kind: 'pair', left: bill.partyName || 'Cash Sale', right: `Date: ${slashDate(bill.billDate)}`, small: true });
   spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: formatIstTime(bill.createdAt), small: true });
   if (bill.partyGstin) spaced({ kind: 'text', text: `GSTIN: ${bill.partyGstin}`, small: true });
+  // Which transport the goods went by.
+  if (bill.billType === 'sale' && bill.bilty && (bill.bilty.biltyNo || bill.bilty.transportName)) {
+    const b = bill.bilty;
+    spaced({
+      kind: 'text',
+      text: [b.biltyNo ? `Bilty: ${b.biltyNo}` : '', b.transportName, b.biltyDate ? slashDate(b.biltyDate) : ''].filter(Boolean).join(' | '),
+      small: true,
+    });
+  }
   lines.push({ kind: 'rule' });
 
   // Item table:  # Name   Qty  Price  Amount

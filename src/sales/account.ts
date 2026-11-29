@@ -117,3 +117,56 @@ export function buildCustomerAccount({
       .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate) || b.createdAt.localeCompare(a.createdAt)),
   };
 }
+
+// --- Money received from the customer's account page ---
+
+/** One part of a payment received from the account page: towards the old balance, or on one bill. */
+export type PaymentPiece =
+  | { kind: 'old'; amount: Paise }
+  | { kind: 'bill'; clientId: string; invoiceId: string; billNumber: string | null; billDate: string; due: Paise; amount: Paise };
+
+/** Bills a payment can go on: uploaded, with the customer saved on them, something left; oldest first. */
+function payableBills(account: CustomerAccount): ShopInvoice[] {
+  return account.bills.filter((b) => b.id && b.partyId && billDue(b) > 0).reverse();
+}
+
+/**
+ * The most that can be received from the account page: what they owe, but
+ * only as much as the old balance left and the bills that can take a payment.
+ */
+export function accountReceivable(account: CustomerAccount): Paise {
+  const room = account.oldLeft + payableBills(account).reduce((sum, b) => sum + billDue(b), 0);
+  return Math.max(0, Math.min(account.total, room));
+}
+
+/**
+ * Where a payment from the account page goes: the old balance first (the
+ * oldest money owed), then the bills, oldest first. Empty when the amount is
+ * not more than 0 or more than can be received.
+ */
+export function planAccountPayment(account: CustomerAccount, amount: Paise): PaymentPiece[] {
+  if (!(amount > 0) || amount > accountReceivable(account)) return [];
+  const pieces: PaymentPiece[] = [];
+  let left = amount;
+  const old = Math.min(left, account.oldLeft);
+  if (old > 0) {
+    pieces.push({ kind: 'old', amount: old });
+    left -= old;
+  }
+  for (const bill of payableBills(account)) {
+    if (left <= 0) break;
+    const due = billDue(bill);
+    const part = Math.min(left, due);
+    pieces.push({
+      kind: 'bill',
+      clientId: bill.clientId,
+      invoiceId: bill.id as string,
+      billNumber: bill.billNumber,
+      billDate: bill.billDate,
+      due,
+      amount: part,
+    });
+    left -= part;
+  }
+  return pieces;
+}

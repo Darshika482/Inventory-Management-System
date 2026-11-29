@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Banknote, HandCoins, Smartphone } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { describeDbError } from '../../lib/dbErrors';
+import { planAccountPayment, type CustomerAccount, type PaymentPiece } from '../account';
 import { receiveOldBalanceRpc, receivePaymentRpc } from '../db';
+import { billLabel, formatBillDate } from '../fy';
 import { newId } from '../ids';
 import { useT } from '../i18n';
 import { formatRupees, paiseToInput, parsePaise, type Paise } from '../money';
@@ -80,6 +82,112 @@ export function ReceiveOldBalanceModal({
   return <PaymentSheet target={target} settings={settings} onClose={onClose} />;
 }
 
+/** The customer whose account page is open, and what they owe. */
+export interface AccountPaymentDue {
+  partyId: string;
+  name: string;
+  account: CustomerAccount;
+  /** The most that can be received (see accountReceivable). */
+  receivable: Paise;
+}
+
+/**
+ * Money a customer paid, received from their account page: it clears the old
+ * balance first, then their bills, oldest first. The sheet shows where it goes.
+ * When some of it was saved and the rest could not be, `onReceived` gets what
+ * was saved and the problem, so the account can be loaded again.
+ */
+export function ReceiveAccountPaymentModal({
+  customer,
+  settings,
+  onClose,
+  onReceived,
+}: {
+  customer: AccountPaymentDue | null;
+  settings: ShopSettings | null;
+  onClose: () => void;
+  onReceived: (received: Paise, problem?: string) => void;
+}) {
+  const { t } = useT();
+  // One id per part of one attempt: a retry after a slow answer saves each part once.
+  const pieceIds = useRef(new Map<string, string>());
+  const target: PaymentTarget | null = customer
+    ? {
+        key: `acct:${customer.partyId}`,
+        name: customer.name,
+        balanceLabel: t('acctTotalUdhaar'),
+        balance: customer.receivable,
+        canSave: customer.receivable > 0,
+        needsSql: t('receivePaymentNeedsSql'),
+        breakdown: (amount) => <PaymentSplit pieces={amount ? planAccountPayment(customer.account, amount) : []} />,
+        save: async (clientId, amount, mode) => {
+          const pieces = planAccountPayment(customer.account, amount);
+          if (pieces.length === 0) throw new Error(t('paymentAmountInvalid', { amount: formatRupees(customer.receivable, true) }));
+          const idFor = (piece: PaymentPiece) => {
+            const key = [clientId, amount, piece.kind === 'old' ? 'old' : piece.clientId, piece.amount].join('|');
+            let id = pieceIds.current.get(key);
+            if (!id) {
+              id = newId();
+              pieceIds.current.set(key, id);
+            }
+            return id;
+          };
+          let saved = 0;
+          for (const piece of pieces) {
+            try {
+              if (piece.kind === 'old') {
+                await receiveOldBalanceRpc({ clientId: idFor(piece), partyId: customer.partyId, amount: piece.amount, mode });
+              } else {
+                await receivePaymentRpc({ clientId: idFor(piece), invoiceId: piece.invoiceId, amount: piece.amount, mode });
+              }
+            } catch (err) {
+              // Nothing saved yet: the sheet shows the problem and can try again.
+              if (saved === 0) throw err;
+              const { message = '' } = (err ?? {}) as { message?: string };
+              onReceived(saved, message || t('receivePaymentFailed'));
+              return;
+            }
+            saved += piece.amount;
+          }
+          onReceived(saved);
+        },
+      }
+    : null;
+  return <PaymentSheet target={target} settings={settings} onClose={onClose} />;
+}
+
+/** Where the money goes: old balance, then each bill (cleared or part). */
+function PaymentSplit({ pieces }: { pieces: PaymentPiece[] }) {
+  const { t } = useT();
+  if (pieces.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-slate-200 overflow-hidden" data-testid="payment-split">
+      <p className="px-3 py-2 text-sm font-bold text-slate-700 bg-slate-50 border-b border-slate-200">{t('paySplitTitle')}</p>
+      <ul className="divide-y divide-slate-100">
+        {pieces.map((piece) => (
+          <li key={piece.kind === 'old' ? 'old' : piece.clientId} className="px-3 py-2 flex items-center justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-slate-800 truncate">
+                {piece.kind === 'old'
+                  ? t('partOld')
+                  : t('partBill', { bill: billLabel(piece.billNumber) ?? '—', date: formatBillDate(piece.billDate) })}
+              </span>
+              {piece.kind === 'bill' && (
+                <span className={`block text-xs font-bold ${piece.amount === piece.due ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {piece.amount === piece.due
+                    ? t('paySplitCleared')
+                    : t('paySplitPart', { left: formatRupees(piece.due - piece.amount) })}
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 text-sm font-extrabold tabular-nums text-[#166534]">{formatRupees(piece.amount)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** What money is being received for: a bill, or a customer's old balance. */
 interface PaymentTarget {
   /** A new target starts afresh. */
@@ -90,6 +198,8 @@ interface PaymentTarget {
   /** The most that can be received. */
   balance: Paise;
   canSave: boolean;
+  /** Under the amounts: where this amount goes (null: the amount is not valid). */
+  breakdown?: (amount: Paise | null) => React.ReactNode;
   /** Shown when the database function is not there yet. */
   needsSql: string;
   save: (clientId: string, amount: Paise, mode: PaidMode) => Promise<void>;
@@ -227,6 +337,8 @@ function PaymentSheet({
             <p className={`text-lg font-extrabold tabular-nums ${left > 0 ? 'text-red-700' : 'text-slate-500'}`}>{formatRupees(left, true)}</p>
           </div>
         </div>
+
+        {target?.breakdown?.(amountOk ? (amount as number) : null)}
 
         {!amountOk && amountText.trim() !== '' && (
           <p className="text-sm font-semibold text-red-700">{t('paymentAmountInvalid', { amount: formatRupees(balance, true) })}</p>

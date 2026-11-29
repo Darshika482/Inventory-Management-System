@@ -16,6 +16,7 @@ import type {
   ShopInvoiceLine,
   ShopItem,
   ShopParty,
+  SaleBilty,
   ShopSettings,
   UpiAccount,
 } from './types';
@@ -126,7 +127,19 @@ interface DbShopInvoice {
   version?: number;
   edited_at?: string | null;
   edited_by?: string | null;
+  /** Missing until supabase/shop/19-sale-bilty.sql is run. */
+  bilty_no?: string;
+  transport_name?: string;
+  bilty_date?: string | null;
+  bilty_photo_url?: string | null;
   shop_invoice_items?: DbShopInvoiceLine[];
+}
+
+function mapBilty(row: DbShopInvoice): SaleBilty | null {
+  const biltyNo = (row.bilty_no ?? '').trim();
+  const transportName = (row.transport_name ?? '').trim();
+  if (!biltyNo && !transportName) return null;
+  return { biltyNo, transportName, biltyDate: row.bilty_date ?? '', photoUrl: row.bilty_photo_url ?? null };
 }
 
 // --- Settings ---
@@ -546,6 +559,7 @@ export function mapInvoice(row: DbShopInvoice): ShopInvoice {
     version: row.version ?? 1,
     editedAt: row.edited_at ?? null,
     editedBy: row.edited_by ?? null,
+    bilty: mapBilty(row),
     lines: (row.shop_invoice_items ?? [])
       .slice()
       .sort((a, b) => a.line_no - b.line_no)
@@ -839,6 +853,28 @@ export async function receiveOldBalanceRpc(input: {
   );
   if (!data) throw new Error('The server did not confirm the payment.');
   return dbToPaise(data.paid_on_account);
+}
+
+// --- Bilty (transport) on a sale bill ---
+
+/**
+ * Saves the bilty on a saved sale bill (shop_set_sale_bilty, from
+ * supabase/shop/19-sale-bilty.sql). null takes it off the bill.
+ */
+export async function setSaleBiltyRpc(clientId: string, bilty: SaleBilty | null): Promise<void> {
+  await runDb((signal) =>
+    assertSupabase()
+      .rpc('shop_set_sale_bilty', {
+        p: {
+          client_id: clientId,
+          bilty_no: bilty?.biltyNo ?? '',
+          transport_name: bilty?.transportName ?? '',
+          bilty_date: bilty?.biltyDate ?? '',
+          bilty_photo_url: bilty?.photoUrl ?? '',
+        },
+      })
+      .abortSignal(signal)
+  );
 }
 
 // --- One customer's account ---

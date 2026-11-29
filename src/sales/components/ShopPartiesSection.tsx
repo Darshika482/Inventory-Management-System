@@ -238,7 +238,7 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
         onClose={() => setViewing(null)}
         onEditDetails={(party) => setEditing(party)}
         onChanged={() => loadOwed(allParties)}
-        renderBillDetail={({ bill, onClose, onPaid }) => (
+        renderBillDetail={({ bill, onClose, onPaid, onBilty }) => (
           <BillDetailModal
             bill={bill}
             userNames={userNames}
@@ -255,6 +255,7 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
             showToast={showToast}
             onClose={onClose}
             onPaid={onPaid}
+            onBilty={onBilty}
           />
         )}
       />

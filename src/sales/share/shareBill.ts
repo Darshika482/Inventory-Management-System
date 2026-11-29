@@ -45,6 +45,22 @@ export async function shareFile(file: File): Promise<ShareOutcome> {
   return 'saved';
 }
 
+/** Several files in one share (e.g. all of a customer's bills), or saved when sharing files is not possible. */
+export async function shareFiles(files: File[]): Promise<ShareOutcome> {
+  if (files.length === 1) return shareFile(files[0]);
+  const data: ShareData = { files };
+  if (typeof navigator.share === 'function' && navigator.canShare?.(data)) {
+    try {
+      await navigator.share(data);
+      return 'shared';
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') return 'cancelled';
+    }
+  }
+  files.forEach(downloadFile);
+  return 'saved';
+}
+
 export async function saveBillFile(bill: ShopInvoice, settings: ShopSettings, format: ShareFormat): Promise<void> {
   downloadFile(await makeBillFile(bill, settings, format));
 }
@@ -57,7 +73,7 @@ const billLinks = new Map<string, Promise<string>>();
  * that changed since (a payment received, cancelled) gets a fresh file.
  */
 export function billFileLink(bill: ShopInvoice, settings: ShopSettings, format: ShareFormat): Promise<string> {
-  const key = [format, bill.clientId, bill.total, bill.paidAmount, bill.status].join('|');
+  const key = [format, bill.clientId, bill.total, bill.paidAmount, bill.status, bill.bilty?.biltyNo ?? '', bill.bilty?.transportName ?? ''].join('|');
   let link = billLinks.get(key);
   if (!link) {
     link = makeBillFile(bill, settings, format).then(uploadSharedBill);

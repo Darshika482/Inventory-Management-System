@@ -15,6 +15,7 @@ import {
   Trash2,
   User as UserIcon,
   UserPlus,
+  Truck,
   Users,
   X,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ import { ItemPickerSheet, type PickerLine } from './ItemPickerSheet';
 import { usePhoneKeyboardOpen } from '../keyboard';
 import { NumberBox, NumberPad, NumberPadSpacer, PadSummary, PadWarning, type PadView } from './NumberPad';
 import { ShareBillButton } from './ShareBill';
+import { BiltyEditor } from './BiltyEditor';
 import { PrinterChip, QrSvg, ReceiptPreviewModal, connectAndPrint, openPrinterHelp, printDetail, printMessageKey } from './PrintUi';
 import { upiLink, upiPayee } from '../print/receipt';
 import { printBill, receiptLinesFor } from '../print/printBill';
@@ -293,6 +295,8 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
   const [problem, setProblem] = useState<FriendlyError | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [saved, setSaved] = useState<SavedBill | null>(null);
+  const [biltyOpen, setBiltyOpen] = useState(false);
+  const [biltyWaiting, setBiltyWaiting] = useState(false);
   const [printState, setPrintState] = useState<'idle' | 'printing' | PrintResult>('idle');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [pad, setPad] = useState<PadTarget | null>(null);
@@ -745,6 +749,32 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
           }
           onPreview={() => setPreviewOpen(true)}
           onNewBill={resetBill}
+          biltySlot={
+            <ActionButton
+              size="lg"
+              tone="secondary"
+              icon={<Truck className="h-5 w-5" />}
+              label={saved.invoice.bilty ? t('biltyChange') : t('biltyAdd')}
+              busy={biltyWaiting}
+              onClick={async () => {
+                // The bilty is saved on the server copy: a bill still on this phone goes up first.
+                if (!saved.uploaded) {
+                  setBiltyWaiting(true);
+                  const done = await syncOutbox().catch(() => []);
+                  setBiltyWaiting(false);
+                  const hit = done.find((d) => d.clientId === saved.invoice.clientId);
+                  if (!hit) {
+                    showToast(t('biltyUploadFirst'), 'info');
+                    return;
+                  }
+                  setSaved({ ...saved, uploaded: true, invoice: { ...saved.invoice, billNumber: hit.billNumber, syncState: 'synced' } });
+                }
+                setBiltyOpen(true);
+              }}
+              className="w-full"
+              data-testid="saved-add-bilty"
+            />
+          }
           shareSlot={
             <ShareBillButton
               bill={saved.invoice}
@@ -771,6 +801,15 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
           onClose={() => setPreviewOpen(false)}
           onPrint={() => doPrint(saved.invoice)}
           busy={printState === 'printing'}
+        />
+        <BiltyEditor
+          bill={biltyOpen ? saved.invoice : null}
+          onClose={() => setBiltyOpen(false)}
+          showToast={showToast}
+          onSaved={(bilty) => {
+            setBiltyOpen(false);
+            setSaved({ ...saved, invoice: { ...saved.invoice, bilty } });
+          }}
         />
       </PageShell>
     );
@@ -1507,8 +1546,11 @@ function SavedPanel({
   onViewBill,
   onEdit,
   shareSlot,
+  biltySlot,
 }: {
   saved: SavedBill;
+  /** Add the bilty (transport) for the goods. */
+  biltySlot?: React.ReactNode;
   /** Owner only: change this bill (it keeps its number and becomes the next version). */
   onEdit?: () => void;
   shareSlot: React.ReactNode;
@@ -1578,6 +1620,14 @@ function SavedPanel({
         <ActionButton size="lg" tone="secondary" icon={<Pencil className="h-5 w-5" />} label={t('editBill')} onClick={onEdit} className="w-full" />
       )}
       {shareSlot}
+      {biltySlot}
+      {invoice.bilty && (
+        <p className="text-sm font-semibold text-slate-600">
+          {[invoice.bilty.biltyNo ? t('biltyNoShort', { no: invoice.bilty.biltyNo }) : '', invoice.bilty.transportName]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+      )}
     </div>
   );
 }

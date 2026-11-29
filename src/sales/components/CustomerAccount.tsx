@@ -5,19 +5,20 @@
  * the old balance, each payment towards it, and each bill with a balance.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, HandCoins, Pencil, Phone, ReceiptText, User as UserIcon } from 'lucide-react';
+import { ChevronDown, ChevronUp, HandCoins, MessageCircle, Pencil, Phone, ReceiptText, Truck, User as UserIcon } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { describeDbError, type FriendlyError } from '../../lib/dbErrors';
-import { buildCustomerAccount, billDue, type AccountPayment, type UdhaarPart } from '../account';
+import { accountReceivable, buildCustomerAccount, billDue, type AccountPayment, type UdhaarPart } from '../account';
 import { fetchPartyPayments, fetchPartySales } from '../db';
 import { billLabel, billTitle, formatBillDate } from '../fy';
 import { useT, type TranslationKey } from '../i18n';
 import { formatRupees } from '../money';
 import { listQueuedSales } from '../outbox';
-import type { ShopInvoice, ShopParty, ShopSettings } from '../types';
+import type { SaleBilty, ShopInvoice, ShopParty, ShopSettings } from '../types';
 import { ActionButton, LoadingState } from './ui';
-import { ReceiveOldBalanceModal, type OldBalanceDue } from './ReceivePayment';
+import { ReceiveAccountPaymentModal, type AccountPaymentDue } from './ReceivePayment';
+import { SendAccountBillsSheet } from './SendAccountBills';
 
 const normalName = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -27,6 +28,8 @@ export interface AccountBillDetail {
   onClose: () => void;
   /** A payment was received on the bill: its new paid amount. */
   onPaid: (clientId: string, paidAmount: number) => void;
+  /** The bill's bilty (transport) was added, changed or taken off. */
+  onBilty: (clientId: string, bilty: SaleBilty | null) => void;
 }
 
 interface CustomerAccountModalProps {
@@ -62,7 +65,8 @@ export function CustomerAccountModal({
   const [problem, setProblem] = useState<FriendlyError | null>(null);
   const [showParts, setShowParts] = useState(false);
   const [openClientId, setOpenClientId] = useState<string | null>(null);
-  const [oldPaying, setOldPaying] = useState<OldBalanceDue | null>(null);
+  const [paying, setPaying] = useState<AccountPaymentDue | null>(null);
+  const [sending, setSending] = useState(false);
 
   // Bills typed with only a name count for this customer when no other customer has that name.
   const matchName = useMemo(() => {
@@ -97,7 +101,8 @@ export function CustomerAccountModal({
     setPayments([]);
     setShowParts(false);
     setOpenClientId(null);
-    setOldPaying(null);
+    setPaying(null);
+    setSending(false);
     if (party) void load(party);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [party?.id]);
@@ -114,6 +119,7 @@ export function CustomerAccountModal({
   if (!party) return null;
 
   const total = account?.total ?? 0;
+  const receivable = account ? accountReceivable(account) : 0;
   const summary = account
     ? [
         account.oldBalance !== 0 ? t('remindOld', { amount: formatRupees(account.oldBalance) }) : '',
@@ -179,14 +185,24 @@ export function CustomerAccountModal({
             )}
 
             <div className="flex flex-wrap gap-2">
-              {account.oldLeft > 0 && (
+              {receivable > 0 && (
                 <ActionButton
                   tone="success"
                   icon={<HandCoins className="h-5 w-5" />}
-                  label={t('receiveOldBalance')}
-                  onClick={() => setOldPaying({ partyId: party.id, name: party.name, left: account.oldLeft })}
-                  className="flex-1"
-                  data-testid="account-receive-old"
+                  label={t('receivePayment')}
+                  onClick={() => setPaying({ partyId: party.id, name: party.name, account, receivable })}
+                  className="flex-1 basis-full sm:basis-0"
+                  data-testid="account-receive-payment"
+                />
+              )}
+              {(account.bills.some((b) => b.status === 'active') || total > 0) && (
+                <ActionButton
+                  tone="secondary"
+                  icon={<MessageCircle className="h-5 w-5 text-emerald-600" />}
+                  label={t('acctSendBills')}
+                  onClick={() => setSending(true)}
+                  className="flex-1 basis-full sm:basis-0 border-emerald-300"
+                  data-testid="account-send-bills"
                 />
               )}
               {party.phone && (
@@ -276,30 +292,45 @@ export function CustomerAccountModal({
               .catch(() => {});
             onChanged?.();
           },
+          onBilty: (clientId, bilty) => setBills((prev) => prev.map((b) => (b.clientId === clientId ? { ...b, bilty } : b))),
         })}
 
-      <ReceiveOldBalanceModal
-        customer={oldPaying}
+      <ReceiveAccountPaymentModal
+        customer={paying}
         settings={settings}
-        onClose={() => setOldPaying(null)}
-        onReceived={(_paid, received) => {
-          const customer = oldPaying;
-          setOldPaying(null);
+        onClose={() => setPaying(null)}
+        onReceived={(received, problem) => {
+          const customer = paying;
+          setPaying(null);
           if (!customer) return;
-          showToast(
-            t('oldBalanceReceived', {
-              amount: formatRupees(received),
-              name: customer.name,
-              left: formatRupees(Math.max(0, customer.left - received)),
-            }),
-            'success'
-          );
-          fetchPartyPayments(party.id)
-            .then(setPayments)
-            .catch(() => {});
+          if (problem) {
+            showToast(t('acctPaymentPartial', { amount: formatRupees(received), name: customer.name, problem }), 'error');
+          } else {
+            showToast(
+              t('acctPaymentReceived', {
+                amount: formatRupees(received),
+                name: customer.name,
+                left: formatRupees(Math.max(0, customer.account.total - received)),
+              }),
+              'success'
+            );
+          }
+          // The bills and payments as they are now on the server.
+          void load(party);
           onChanged?.();
         }}
       />
+
+      {account && (
+        <SendAccountBillsSheet
+          open={sending}
+          onClose={() => setSending(false)}
+          party={party}
+          account={account}
+          settings={settings}
+          showToast={showToast}
+        />
+      )}
     </AppModal>
   );
 }
@@ -419,6 +450,14 @@ function AccountBillRow({ bill, onOpen }: { bill: ShopInvoice; onOpen: () => voi
       <span className="min-w-0">
         <span className="block text-base font-bold text-slate-900 truncate">{billTitle(bill) ?? t('numberOnUpload')}</span>
         <span className="block text-sm text-slate-500">{formatBillDate(bill.billDate)}</span>
+        {bill.bilty && (
+          <span className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-slate-600 truncate">
+            <Truck className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="truncate">
+              {[bill.bilty.biltyNo ? t('biltyNoShort', { no: bill.bilty.biltyNo }) : '', bill.bilty.transportName].filter(Boolean).join(' · ')}
+            </span>
+          </span>
+        )}
       </span>
       <span className="shrink-0 text-right">
         <span className={`block text-base font-extrabold tabular-nums ${bill.status === 'cancelled' ? 'text-slate-400 line-through' : 'text-slate-900'}`}>

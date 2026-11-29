@@ -41,7 +41,9 @@ import { useT } from '../i18n';
 import { unitLabel } from '../labels';
 import { formatQty, formatRupees, mulDivRound, paiseToInput } from '../money';
 import { listQueuedSales, onBillsSynced, syncOutbox } from '../outbox';
-import type { ShopInvoice, ShopParty } from '../types';
+import type { SaleBilty, ShopInvoice, ShopParty } from '../types';
+import { ImageViewer } from '../../components/ImageViewer';
+import { BiltyEditor, biltyText } from './BiltyEditor';
 import { ActionButton, ErrorState, InfoRow, LoadingState, PageHeader, PageShell, PickerField } from './ui';
 import { useBackDismiss } from '../../lib/backGuard';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
@@ -55,7 +57,7 @@ import { printBill, receiptLinesFor } from '../print/printBill';
 import { connectPrinter } from '../print/printer';
 import { fetchShopSettings } from '../db';
 import type { ShopSettings } from '../types';
-import { Eye, HandCoins, MoreVertical, NotebookPen, Pencil, Printer } from 'lucide-react';
+import { Eye, HandCoins, MoreVertical, NotebookPen, Pencil, Printer, Truck } from 'lucide-react';
 
 interface SalesListSectionProps {
   currentUser: User;
@@ -587,6 +589,9 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
         onPaid={(clientId, paidAmount) =>
           setServerBills((prev) => prev.map((b) => (b.clientId === clientId ? { ...b, paidAmount } : b)))
         }
+        onBilty={(clientId, bilty) =>
+          setServerBills((prev) => prev.map((b) => (b.clientId === clientId ? { ...b, bilty } : b)))
+        }
       />
 
       <ReceiveOldBalanceModal
@@ -621,7 +626,7 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
             .catch(() => {});
           void loadBills();
         }}
-        renderBillDetail={({ bill, onClose, onPaid }) => (
+        renderBillDetail={({ bill, onClose, onPaid, onBilty }) => (
           <BillDetailModal
             bill={bill}
             userNames={userNames}
@@ -638,6 +643,7 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
             showToast={showToast}
             onClose={onClose}
             onPaid={onPaid}
+            onBilty={onBilty}
           />
         )}
       />
@@ -803,6 +809,16 @@ function BillCard({ bill, settings, phone, showToast, onOpen, onDelete }: BillCa
             <p className={`text-sm ${balance > 0 ? 'text-red-600 font-semibold' : 'text-slate-400'}`}>
               {t('balanceLabel', { amount: formatRupees(balance) })}
             </p>
+            {bill.bilty && (
+              <p className="flex items-center gap-1 text-xs font-semibold text-slate-500 truncate">
+                <Truck className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {[bill.bilty.biltyNo ? t('biltyNoShort', { no: bill.bilty.biltyNo }) : '', bill.bilty.transportName]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </p>
+            )}
             <SyncBadge bill={bill} />
           </div>
           {/* Clicks here (and inside the share sheet) must not open the bill. */}
@@ -925,9 +941,21 @@ interface BillDetailModalProps {
   onClose: () => void;
   /** A payment was received: the bill's new paid amount, for the list. */
   onPaid: (clientId: string, paidAmount: number) => void;
+  /** The bilty (transport) was added, changed or taken off. */
+  onBilty?: (clientId: string, bilty: SaleBilty | null) => void;
 }
 
-export function BillDetailModal({ bill, userNames, partyPhone, canEdit, onEdit, showToast, onClose, onPaid }: BillDetailModalProps) {
+export function BillDetailModal({
+  bill,
+  userNames,
+  partyPhone,
+  canEdit,
+  onEdit,
+  showToast,
+  onClose,
+  onPaid,
+  onBilty,
+}: BillDetailModalProps) {
   const { t } = useT();
   const [full, setFull] = useState<ShopInvoice | null>(null);
   const [problem, setProblem] = useState<FriendlyError | null>(null);
@@ -936,6 +964,7 @@ export function BillDetailModal({ bill, userNames, partyPhone, canEdit, onEdit, 
   const [printing, setPrinting] = useState(false);
   const [printMessage, setPrintMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [payOpen, setPayOpen] = useState(false);
+  const [biltyOpen, setBiltyOpen] = useState(false);
   const [payments, setPayments] = useState<BillPayment[]>([]);
   const [versions, setVersions] = useState<BillVersion[]>([]);
 
@@ -1084,9 +1113,27 @@ export function BillDetailModal({ bill, userNames, partyPhone, canEdit, onEdit, 
               {full.syncState !== 'synced' && <p className="text-sm text-slate-500 text-center">{t('receivePaymentUploadFirst')}</p>}
             </div>
           )}
+          {full.billType === 'sale' && (
+            <BiltyCard
+              bilty={full.bilty ?? null}
+              canChange={full.syncState === 'synced' && Boolean(full.id)}
+              onChange={() => setBiltyOpen(true)}
+            />
+          )}
           <BillDetailBody bill={full} userNames={userNames} payments={payments} versions={versions} />
         </div>
       )}
+      <BiltyEditor
+        bill={biltyOpen ? full : null}
+        onClose={() => setBiltyOpen(false)}
+        showToast={showToast}
+        onSaved={(bilty) => {
+          if (!full) return;
+          setBiltyOpen(false);
+          setFull({ ...full, bilty });
+          onBilty?.(full.clientId, bilty);
+        }}
+      />
       {full && settings && (
         <ReceiptPreviewModal
           open={previewOpen}
@@ -1117,6 +1164,60 @@ export function BillDetailModal({ bill, userNames, partyPhone, canEdit, onEdit, 
         }}
       />
     </AppModal>
+  );
+}
+
+/** The bill's bilty (which transport the goods went by), with a button to add or change it. */
+function BiltyCard({ bilty, canChange, onChange }: { bilty: SaleBilty | null; canChange: boolean; onChange: () => void }) {
+  const { t } = useT();
+  const [photoOpen, setPhotoOpen] = useState(false);
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5" data-testid="bill-bilty">
+      <div className="flex items-start gap-3">
+        {bilty?.photoUrl ? (
+          <button type="button" onClick={() => setPhotoOpen(true)} className="shrink-0 cursor-pointer" aria-label={t('biltySeePhoto')}>
+            <img src={bilty.photoUrl} alt="" className="h-14 w-14 rounded-lg object-cover border border-slate-200" />
+          </button>
+        ) : (
+          <span className="h-14 w-14 shrink-0 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400">
+            <Truck className="h-6 w-6" />
+          </span>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-bold uppercase tracking-wide text-slate-500">{t('biltyTitle')}</p>
+          {bilty ? (
+            <>
+              <p className="text-base font-bold text-slate-900 break-words">
+                {bilty.biltyNo ? t('biltyNoShort', { no: bilty.biltyNo }) : t('biltyNoNumber')}
+              </p>
+              <p className="text-sm text-slate-600 break-words">
+                {[bilty.transportName, bilty.biltyDate ? formatBillDate(bilty.biltyDate) : ''].filter(Boolean).join(' · ')}
+              </p>
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">{t('biltyNone')}</p>
+          )}
+        </div>
+      </div>
+      <ActionButton
+        tone="secondary"
+        icon={<Truck className="h-5 w-5" />}
+        label={bilty ? t('biltyChange') : t('biltyAdd')}
+        disabled={!canChange}
+        onClick={onChange}
+        className="w-full"
+        data-testid="bill-bilty-edit"
+      />
+      {!canChange && <p className="text-sm text-slate-500 text-center">{t('biltyUploadFirst')}</p>}
+      <ImageViewer
+        open={photoOpen && Boolean(bilty?.photoUrl)}
+        src={bilty?.photoUrl ?? null}
+        title={t('biltyPhoto')}
+        subtitle={bilty ? biltyText(bilty, t) : undefined}
+        downloadName={`Bilty-${bilty?.biltyNo || 'photo'}`}
+        onClose={() => setPhotoOpen(false)}
+      />
+    </div>
   );
 }
 
