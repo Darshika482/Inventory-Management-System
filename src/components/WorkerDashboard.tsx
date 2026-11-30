@@ -8,7 +8,6 @@ import {
   CheckCircle,
   XCircle,
   AlertCircle,
-  FileDown,
   Search
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -20,8 +19,6 @@ import { categoryToSelectOption } from '../lib/selectOptions';
 import { PremiumSelect } from './PremiumSelect';
 import { AppModal } from './AppModal';
 import { FormInput, FormError, ModalActions } from './FormInput';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
 
 interface WorkerDashboardProps {
   currentUser: User;
@@ -84,113 +81,6 @@ export function WorkerDashboard({ currentUser, categories, logs, onWithdraw }: W
       {getFloorShortLabel(floor)}
     </span>
   );
-
-  // Download personal ledger details
-  const downloadPersonalPDF = () => {
-    try {
-      const doc = new jsPDF({
-        orientation: 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      // Top banner
-      doc.setFillColor(15, 23, 42); // slate-900 background
-      doc.rect(0, 0, 210, 38, 'F');
-
-      // Title
-      doc.setTextColor(255, 255, 255);
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(22);
-      doc.text('AKSHAY TRADERS — MY TAKEN ITEMS', 14, 16);
-
-      // Subtitle
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(11);
-      doc.setTextColor(245, 158, 11); // amber-500
-      doc.text(`Staff: ${currentUser.username}  •  Downloaded: ${new Date().toLocaleString()}`, 14, 23);
-
-      // Metrics block
-      doc.setFontSize(10);
-      doc.setTextColor(148, 163, 184); // slate-400
-      doc.text(`Staff Member: ${currentUser.username.toUpperCase()}   |   Transactions Logged: ${personalLogs.length}   |   Approved: ${personalLogs.filter(l => l.status === 'Approved').length}`, 14, 30);
-
-      // Bold orange divider line
-      doc.setDrawColor(245, 158, 11);
-      doc.setLineWidth(1);
-      doc.line(0, 38, 210, 38);
-
-      // Table mapping
-      const tableHeaders = [['Reference', 'Item', 'Amount taken', 'When', 'Status']];
-      
-      const tableRows = personalLogs.map((log) => {
-        return [
-          log.id,
-          log.categoryName,
-          log.quantity.toString(),
-          log.timestamp,
-          log.status.toUpperCase()
-        ];
-      });
-
-      autoTable(doc, {
-        startY: 44,
-        head: tableHeaders,
-        body: tableRows,
-        theme: 'striped',
-        styles: {
-          fontSize: 11,
-          cellPadding: 3.5,
-          overflow: 'linebreak',
-        },
-        headStyles: {
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          fontSize: 12,
-          fontStyle: 'bold',
-          halign: 'left',
-        },
-        bodyStyles: {
-          fontSize: 11,
-          textColor: [51, 65, 85],
-        },
-        alternateRowStyles: {
-          fillColor: [248, 250, 252],
-        },
-        columnStyles: {
-          0: { cellWidth: 34, fontStyle: 'bold' },
-          1: { cellWidth: 48, fontStyle: 'bold' },
-          2: { cellWidth: 26, halign: 'right' },
-          3: { cellWidth: 42 },
-          4: { cellWidth: 28, fontStyle: 'bold' },
-        },
-        didParseCell: (data) => {
-          if (data.section === 'body' && data.column.index === 4) {
-            const val = data.cell.raw as string;
-            if (val === 'APPROVED') {
-              data.cell.styles.textColor = [22, 101, 52];
-            } else {
-              data.cell.styles.textColor = [153, 27, 27];
-            }
-          }
-        },
-        margin: { left: 14, right: 14 },
-      });
-
-      const pageCount = (doc as any).internal.getNumberOfPages();
-      for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        doc.setFontSize(10);
-        doc.setTextColor(148, 163, 184);
-        doc.text(`Page ${i} of ${pageCount}`, 14, 287);
-        doc.text('Akshay Traders  •  Taken items report', 72, 287);
-      }
-
-      doc.save(`personal-requisition-report-${currentUser.username}-${new Date().toISOString().split('T')[0]}.pdf`);
-    } catch (err) {
-      console.error('Personal log PDF export failed:', err);
-    }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -287,16 +177,6 @@ export function WorkerDashboard({ currentUser, categories, logs, onWithdraw }: W
                 </span>
                 <span className="truncate">My taken items</span>
               </div>
-              {personalLogs.length > 0 && (
-                <button
-                  onClick={downloadPersonalPDF}
-                  className="flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border bg-[#0F172A] hover:bg-slate-800 text-white border-slate-855 cursor-pointer transition-all shadow-2xs w-full @xl:w-auto"
-                  title="Download a PDF of your taken items"
-                >
-                  <FileDown className="h-4 w-4 text-amber-500" />
-                  Download PDF
-                </button>
-              )}
             </h3>
 
             {/* Search Input */}
