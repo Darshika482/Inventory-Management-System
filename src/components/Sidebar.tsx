@@ -24,6 +24,9 @@ const STOCK_PAGES = [
   { id: 'workers', label: 'Workers', icon: Users },
 ];
 
+/** Staff's godown stock page ('withdraw' in App.tsx): see what is left, record what they take. */
+const STAFF_STOCK_PAGES = [{ id: 'withdraw', label: 'Take stock', icon: Package }];
+
 type SidebarTab = 'stock' | 'shop';
 
 const SIDEBAR_TAB_KEY = 'ims_sidebar_tab';
@@ -137,6 +140,22 @@ export function Sidebar({
             Menu
           </p>
         )}
+
+        {!isAdmin &&
+          STAFF_STOCK_PAGES.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              onClick={() => handleNavClick(id)}
+              className={`w-full flex items-center gap-3 px-6 py-4 text-base transition-colors cursor-pointer text-left ${
+                activeSection === id
+                  ? 'bg-white/5 text-white border-l-4 border-amber-500 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-white/5 border-l-4 border-transparent'
+              }`}
+            >
+              <Icon className="h-5 w-5 shrink-0" />
+              {label}
+            </button>
+          ))}
 
         {isAdmin && tab === 'stock' &&
           STOCK_PAGES.map(({ id, label, icon: Icon }) => (

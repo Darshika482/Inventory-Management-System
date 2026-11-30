@@ -776,14 +776,17 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
             />
           }
           shareSlot={
-            <ShareBillButton
-              bill={saved.invoice}
-              settings={settings}
-              phone={parties.find((p) => p.id === saved.invoice.partyId)?.phone}
-              showToast={showToast}
-              size="lg"
-              className="w-full"
-            />
+            // Staff never send anything to customers: only the owner shares bills.
+            isOwner ? (
+              <ShareBillButton
+                bill={saved.invoice}
+                settings={settings}
+                phone={parties.find((p) => p.id === saved.invoice.partyId)?.phone}
+                showToast={showToast}
+                size="lg"
+                className="w-full"
+              />
+            ) : null
           }
           onViewBill={() => {
             try {
@@ -985,7 +988,7 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
                 </span>
                 <span className="block text-xs text-slate-500 truncate">
                   {party
-                    ? [party.phone, isInterstate ? t('otherStateNote') : ''].filter(Boolean).join(' · ') || t('customer')
+                    ? [isOwner ? party.phone : '', isInterstate ? t('otherStateNote') : ''].filter(Boolean).join(' · ') || t('customer')
                     : t('cashSaleHint')}
                 </span>
               </span>
@@ -1379,6 +1382,7 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
         selectedId={draft.partyId}
         shopStateCode={settings.stateCode}
         canEditBalance={isOwner}
+        showPhones={isOwner}
         onClose={() => setPartyPickerOpen(false)}
         onSelect={(partyId) => {
           updateDraft({ partyId });
@@ -1640,6 +1644,8 @@ interface PartyPickerSheetProps {
   selectedId: string | null;
   shopStateCode: string;
   canEditBalance: boolean;
+  /** Owner only: customers' phone numbers are shown and searchable. Staff see names only. */
+  showPhones: boolean;
   onClose: () => void;
   onSelect: (partyId: string | null) => void;
   onAdded: (party: ShopParty) => void;
@@ -1651,6 +1657,7 @@ function PartyPickerSheet({
   selectedId,
   shopStateCode,
   canEditBalance,
+  showPhones,
   onClose,
   onSelect,
   onAdded,
@@ -1664,7 +1671,7 @@ function PartyPickerSheet({
   }, [open]);
 
   const q = search.trim().toLowerCase();
-  const digits = q.replace(/\D/g, '');
+  const digits = showPhones ? q.replace(/\D/g, '') : '';
   const shown = parties.filter(
     (p) => p.isActive && (!q || p.name.toLowerCase().includes(q) || (digits && p.phone.includes(digits)))
   );
@@ -1694,7 +1701,7 @@ function PartyPickerSheet({
         <div className="space-y-3">
           <div className="flex gap-2">
             <div className="flex-1 min-w-0">
-              <SearchBox value={search} onChange={setSearch} placeholder={t('searchParties')} />
+              <SearchBox value={search} onChange={setSearch} placeholder={t(showPhones ? 'searchParties' : 'searchPartyNames')} />
             </div>
           </div>
           <ActionButton
@@ -1710,7 +1717,7 @@ function PartyPickerSheet({
               row(
                 p.id,
                 p.name,
-                [p.phone, p.stateCode !== shopStateCode ? t('otherStateNote') : ''].filter(Boolean).join(' · '),
+                [showPhones ? p.phone : '', p.stateCode !== shopStateCode ? t('otherStateNote') : ''].filter(Boolean).join(' · '),
                 p.id === selectedId,
                 () => onSelect(p.id)
               )

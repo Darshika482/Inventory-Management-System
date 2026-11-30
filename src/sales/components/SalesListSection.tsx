@@ -560,6 +560,7 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
                 bill={bill}
                 settings={settings}
                 phone={bill.partyId ? parties.find((p) => p.id === bill.partyId)?.phone : undefined}
+                canShare={!isStaff}
                 showToast={showToast}
                 onOpen={() => setOpenClientId(bill.clientId)}
                 onDelete={isStaff ? undefined : () => setDeleting(bill)}
@@ -574,6 +575,7 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
         bill={openBill}
         userNames={userNames}
         partyPhone={openBill?.partyId ? parties.find((p) => p.id === openBill.partyId)?.phone : undefined}
+        canShare={!isStaff}
         canEdit
         onEdit={(bill) => {
           // The New Sale screen opens it for changing.
@@ -721,13 +723,15 @@ interface BillCardProps {
   bill: ShopInvoice;
   settings: ShopSettings | null;
   phone?: string;
+  /** Owner only: send the bill (WhatsApp, PDF, image). Staff never send anything to customers. */
+  canShare: boolean;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   onOpen: () => void;
   /** Owner only: the ⋮ button opens a menu with Delete. */
   onDelete?: () => void;
 }
 
-function BillCard({ bill, settings, phone, showToast, onOpen, onDelete }: BillCardProps) {
+function BillCard({ bill, settings, phone, canShare, showToast, onOpen, onDelete }: BillCardProps) {
   const { t } = useT();
   const [printing, setPrinting] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -833,14 +837,16 @@ function BillCard({ bill, settings, phone, showToast, onOpen, onDelete }: BillCa
             >
               {printing ? <Loader2 className="h-5 w-5 animate-spin" /> : <Printer className="h-5 w-5" />}
             </button>
-            <ShareBillButton
-              bill={bill}
-              settings={settings}
-              phone={phone}
-              showToast={showToast}
-              variant="icon"
-              resolveBill={() => withLines(bill)}
-            />
+            {canShare && (
+              <ShareBillButton
+                bill={bill}
+                settings={settings}
+                phone={phone}
+                showToast={showToast}
+                variant="icon"
+                resolveBill={() => withLines(bill)}
+              />
+            )}
             <div ref={menuRef} className="relative">
               <button
                 type="button"
@@ -934,6 +940,8 @@ interface BillDetailModalProps {
   userNames: Record<string, string>;
   /** Customer phone for the WhatsApp message. */
   partyPhone?: string;
+  /** False for staff: no Share button, they never send anything to customers. */
+  canShare?: boolean;
   /** The bill can be changed (owner, and staff for the bills they see here). */
   canEdit: boolean;
   onEdit: (bill: ShopInvoice) => void;
@@ -949,6 +957,7 @@ export function BillDetailModal({
   bill,
   userNames,
   partyPhone,
+  canShare = true,
   canEdit,
   onEdit,
   showToast,
@@ -1070,13 +1079,15 @@ export function BillDetailModal({
               onClick={() => setPreviewOpen(true)}
             />
           </div>
-          <ShareBillButton
-            bill={full}
-            settings={settings}
-            phone={partyPhone}
-            showToast={showToast}
-            className="w-full"
-          />
+          {canShare && (
+            <ShareBillButton
+              bill={full}
+              settings={settings}
+              phone={partyPhone}
+              showToast={showToast}
+              className="w-full"
+            />
+          )}
           {canEdit && full.billType === 'sale' && full.status === 'active' && (
             <div className="space-y-1.5">
               <ActionButton
