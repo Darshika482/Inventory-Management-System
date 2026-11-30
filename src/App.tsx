@@ -45,6 +45,7 @@ const PaymentsSection = lazyPage(() => import('./components/PaymentsSection'), (
 const AnalysisSection = lazyPage(() => import('./components/AnalysisSection'), (m) => m.AnalysisSection);
 const TransportSection = lazyPage(() => import('./components/TransportSection'), (m) => m.TransportSection);
 const WorkersSection = lazyPage(() => import('./components/WorkersSection'), (m) => m.WorkersSection);
+const WorkerDashboard = lazyPage(() => import('./components/WorkerDashboard'), (m) => m.WorkerDashboard);
 const OWNER_PAGES = [AdminDashboard, BillsSection, PaymentsSection, AnalysisSection, TransportSection, WorkersSection];
 
 /** Owner pages with their own data; every other owner page is the godown stock dashboard. */
@@ -85,18 +86,26 @@ interface Toast {
 
 const ACTIVE_SECTION_KEY = 'ims_active_section';
 
+/** Staff's godown stock page: see what is left and record what they take. Sidebar.tsx opens it. */
+const STAFF_STOCK_SECTION = 'withdraw';
+
+/** True for a page staff may open: their stock page or a shop page open to staff. */
+function isStaffSection(section: string): boolean {
+  return section === STAFF_STOCK_SECTION || isShopSection(section, 'Worker');
+}
+
 function homeSectionFor(role?: User['role']): string {
   return role === 'Admin' ? 'overview' : 'shop-new-sale';
 }
 
 // Reopen on the page the user last had. Admins can land on any of their pages
 // (whatever was stored came from a real menu click), while workers only have
-// the shop sales pages open to staff. Falls back to the home page when nothing
-// is stored.
+// their stock page and the shop sales pages open to staff. Falls back to the
+// home page when nothing is stored.
 function readInitialSection(user: User | null): string {
   const home = homeSectionFor(user?.role);
   const stored = localStorage.getItem(ACTIVE_SECTION_KEY);
-  if (user?.role !== 'Admin') return stored && isShopSection(stored, user?.role ?? 'Worker') ? stored : home;
+  if (user?.role !== 'Admin') return stored && isStaffSection(stored) ? stored : home;
   return stored || home;
 }
 
@@ -240,9 +249,10 @@ export default function App() {
   }, []);
 
   const isOwner = currentUser?.role === 'Admin';
-  // The stock dashboard's pages; the others never wait on its downloads.
-  const onGodownPage =
-    isOwner && !isShopSection(activeSection, 'Admin') && !OWN_DATA_PAGES.includes(activeSection);
+  // The stock dashboard's pages (and staff's stock page); the others never wait on its downloads.
+  const onGodownPage = isOwner
+    ? !isShopSection(activeSection, 'Admin') && !OWN_DATA_PAGES.includes(activeSection)
+    : activeSection === STAFF_STOCK_SECTION;
 
   // Each time the stock pages are opened: the copy at once, then the latest.
   useEffect(() => {
@@ -297,7 +307,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     preloadShopPages(currentUser.role);
-    if (currentUser.role === 'Admin') preloadInBackground(OWNER_PAGES);
+    preloadInBackground(currentUser.role === 'Admin' ? OWNER_PAGES : [WorkerDashboard]);
   }, [currentUser?.role]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -726,6 +736,21 @@ export default function App() {
                   handleWithdraw(categoryId, quantity, staffUsername)
                 }
                 activeSection={activeSection}
+              />
+            )}
+          </PageFrame>
+        ) : activeSection === STAFF_STOCK_SECTION ? (
+          <PageFrame key={STAFF_STOCK_SECTION}>
+            {!godownShown && loadError ? (
+              <GodownLoadError message={loadError} onRetry={loadGodown} />
+            ) : !godownShown ? (
+              <PageLoading label="Loading stock..." />
+            ) : (
+              <WorkerDashboard
+                currentUser={currentUser}
+                categories={categories}
+                logs={logs}
+                onWithdraw={(categoryId, quantity) => handleWithdraw(categoryId, quantity)}
               />
             )}
           </PageFrame>

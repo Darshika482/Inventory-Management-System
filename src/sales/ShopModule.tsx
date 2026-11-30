@@ -41,7 +41,7 @@ const PAGES: ShopPage[] = [
   { id: 'shop-new-sale', labelKey: 'menuNewSale', icon: ShoppingCart, ownerOnly: false },
   { id: 'shop-sales', labelKey: 'menuSales', icon: ReceiptText, ownerOnly: false },
   { id: 'shop-items', labelKey: 'menuItems', icon: Package, ownerOnly: true },
-  { id: 'shop-parties', labelKey: 'menuParties', icon: Users, ownerOnly: false },
+  { id: 'shop-parties', labelKey: 'menuParties', icon: Users, ownerOnly: true },
   { id: 'shop-settings', labelKey: 'menuSettings', icon: Settings, ownerOnly: true },
 ];
 
