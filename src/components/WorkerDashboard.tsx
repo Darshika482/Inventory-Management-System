@@ -20,6 +20,9 @@ import { PremiumSelect } from './PremiumSelect';
 import { AppModal } from './AppModal';
 import { FormInput, FormError, ModalActions } from './FormInput';
 
+/** How many of their own taken items staff see. */
+const STAFF_TAKEN_ITEMS_LIMIT = 20;
+
 interface WorkerDashboardProps {
   currentUser: User;
   categories: Category[];
@@ -39,11 +42,12 @@ export function WorkerDashboard({ currentUser, categories, logs, onWithdraw }: W
   const [directorySearch, setDirectorySearch] = useState('');
   const [floorFilter, setFloorFilter] = useState<'All' | Floor>('All');
 
-  // Extract worker's own past submissions sorted by newest/sequential sequence
+  // Staff see only their own last few taken items, newest first.
   const personalLogs = useMemo(() => {
     return logs
       .filter((log) => log.workerId === currentUser.username)
-      .sort((a, b) => b.id.localeCompare(a.id)); // Newer first based on custom ID timestamp sequence
+      .sort((a, b) => b.id.localeCompare(a.id)) // Newer first based on custom ID timestamp sequence
+      .slice(0, STAFF_TAKEN_ITEMS_LIMIT);
   }, [logs, currentUser.username]);
 
   // Filter personal logs by category name search matching
@@ -175,7 +179,7 @@ export function WorkerDashboard({ currentUser, categories, logs, onWithdraw }: W
                 <span className="p-1.5 rounded bg-slate-50 text-amber-600 border border-slate-100 shrink-0">
                   <History className="h-4 w-4" />
                 </span>
-                <span className="truncate">My taken items</span>
+                <span className="truncate">My last {STAFF_TAKEN_ITEMS_LIMIT} taken items</span>
               </div>
             </h3>
 
