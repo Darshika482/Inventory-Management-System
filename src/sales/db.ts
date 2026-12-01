@@ -421,6 +421,25 @@ export async function updateShopParty(party: ShopParty): Promise<void> {
   );
 }
 
+/**
+ * Saves a customer's phone number, asked for when they take udhaar
+ * (shop_set_party_phone, from supabase/shop/20-udhaar-phone.sql). Staff can
+ * only fill in a missing number. Before that file is run, the owner's phone
+ * saves it directly; staff get the database's "function not found" error.
+ */
+export async function setPartyPhoneRpc(partyId: string, phone: string, isOwner: boolean): Promise<void> {
+  try {
+    await runDb((signal) =>
+      assertSupabase().rpc('shop_set_party_phone', { p: { party_id: partyId, phone } }).abortSignal(signal)
+    );
+  } catch (err) {
+    if (!isOwner || (err as { code?: string })?.code !== 'PGRST202') throw err;
+    await runDb((signal) =>
+      assertSupabase().from('shop_parties').update({ phone }).eq('id', partyId).abortSignal(signal)
+    );
+  }
+}
+
 // --- Bills ---
 
 /** Last bill number the server knows for a series (0 when none yet). */

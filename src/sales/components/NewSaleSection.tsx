@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { User } from '../../types';
 import { AppModal } from '../../components/AppModal';
-import { FormError } from '../../components/FormInput';
+import { FormError, FormInput } from '../../components/FormInput';
 import { describeDbError, type FriendlyError } from '../../lib/dbErrors';
 import { playSuccessChime, unlockSound } from '../../lib/sounds';
 import {
@@ -34,6 +34,7 @@ import {
   fetchShopParties,
   fetchShopSettings,
   saveSaleRpc,
+  setPartyPhoneRpc,
   toSaleRpcPayload,
 } from '../db';
 import { loadWithCache, readCache, shopListsCache, writeCache, type ShopLists } from '../cache';
@@ -48,6 +49,7 @@ import { getDeviceSeries, queueSale, refreshCounter, syncOutbox } from '../outbo
 import type { PaidMode, PaymentMode, ShopCategory, ShopInvoice, ShopItem, ShopParty, ShopSettings } from '../types';
 import { ItemPickerSheet, type PickerLine } from './ItemPickerSheet';
 import { usePhoneKeyboardOpen } from '../keyboard';
+import { toPhoneDigits } from '../states';
 import { NumberBox, NumberPad, NumberPadSpacer, PadSummary, PadWarning, type PadView } from './NumberPad';
 import { ShareBillButton } from './ShareBill';
 import { BiltyEditor } from './BiltyEditor';
@@ -291,6 +293,8 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
   const [openingEdit, setOpeningEdit] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [partyPickerOpen, setPartyPickerOpen] = useState(false);
+  // Udhaar to a customer with no phone saved: the number is asked for before saving.
+  const [phoneAsk, setPhoneAsk] = useState<{ party: ShopParty; print: boolean } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [problem, setProblem] = useState<FriendlyError | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -538,12 +542,17 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
     return null;
   };
 
-  const handleSave = async (print: boolean) => {
+  const handleSave = async (print: boolean, phoneJustSaved = false) => {
     unlockSound();
     setProblem(null);
     const error = validate();
     if (error) {
       setProblem({ message: error, detail: '' });
+      return;
+    }
+    // Udhaar is never given without the customer's phone number.
+    if (balance > 0 && party && !party.phone.trim() && !phoneJustSaved) {
+      setPhoneAsk({ party, print });
       return;
     }
 
@@ -1376,6 +1385,23 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
         onRemove={removeItem}
       />
 
+      <UdhaarPhoneModal
+        party={phoneAsk?.party ?? null}
+        isOwner={isOwner}
+        onClose={() => setPhoneAsk(null)}
+        onSaved={(phone) => {
+          if (!phoneAsk) return;
+          const { party: asked, print } = phoneAsk;
+          setParties((prev) => {
+            const next = prev.map((p) => (p.id === asked.id ? { ...p, phone } : p));
+            writeCache('parties', next);
+            return next;
+          });
+          setPhoneAsk(null);
+          void handleSave(print, true);
+        }}
+      />
+
       <PartyPickerSheet
         open={partyPickerOpen}
         parties={parties}
@@ -1633,6 +1659,85 @@ function SavedPanel({
         </p>
       )}
     </div>
+  );
+}
+
+// --- Phone number for udhaar ---
+
+interface UdhaarPhoneModalProps {
+  /** The customer taking udhaar who has no phone saved; null keeps the modal closed. */
+  party: ShopParty | null;
+  isOwner: boolean;
+  onClose: () => void;
+  /** The number is saved on the customer: the bill can be saved now. */
+  onSaved: (phone: string) => void;
+}
+
+/** Asks for the customer's phone number before an udhaar bill is saved. */
+function UdhaarPhoneModal({ party, isOwner, onClose, onSaved }: UdhaarPhoneModalProps) {
+  const { t } = useT();
+  const [phone, setPhone] = useState('');
+  const [problem, setProblem] = useState<FriendlyError | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (!party) return;
+    setPhone('');
+    setProblem(null);
+  }, [party]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!party || isSaving) return;
+    setProblem(null);
+    if (!/^\d{10}$/.test(phone)) return setProblem({ message: t('phoneInvalid'), detail: '' });
+    setIsSaving(true);
+    try {
+      await setPartyPhoneRpc(party.id, phone, isOwner);
+      onSaved(phone);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setProblem(
+        code === 'PGRST202' ? { message: t('udhaarPhoneNeedsSql'), detail: '' } : describeDbError(err, t('udhaarPhoneFailed'))
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <AppModal
+      open={party !== null}
+      onClose={() => !isSaving && onClose()}
+      title={t('udhaarPhoneTitle')}
+      description={party ? t('udhaarPhoneHint', { name: party.name }) : undefined}
+      icon={<Smartphone className="h-5 w-5" />}
+    >
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <FormInput
+          label={t('partyPhone')}
+          type="tel"
+          inputMode="numeric"
+          autoComplete="off"
+          value={phone}
+          onChange={(e) => setPhone(toPhoneDigits(e.target.value))}
+          placeholder="98XXXXXXXX"
+          autoFocus
+          data-testid="udhaar-phone"
+        />
+        {problem && <FormError message={problem.message} detail={problem.detail} />}
+        <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-2">
+          <ActionButton tone="secondary" icon={<X className="h-5 w-5" />} label={t('cancel')} onClick={onClose} className="sm:flex-1" />
+          <ActionButton
+            type="submit"
+            icon={<Save className="h-5 w-5" />}
+            label={isSaving ? t('saving') : t('udhaarPhoneSave')}
+            busy={isSaving}
+            className="sm:flex-1"
+          />
+        </div>
+      </form>
+    </AppModal>
   );
 }
 
