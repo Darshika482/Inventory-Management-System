@@ -34,6 +34,8 @@ import {
   type BillVersion,
 } from '../db';
 import { ReceiveOldBalanceModal, ReceivePaymentModal, type OldBalanceDue } from './ReceivePayment';
+import { PaymentReceiptSheet } from './PaymentReceiptSheet';
+import { pastBillPaymentReceipt, type PaymentReceipt } from '../paymentReceipt';
 import { loadWithCache } from '../cache';
 import { loadLocalFirst, localCopy } from '../../lib/localFirst';
 import { billLabel, billTitle, formatBillDate, formatIstTime, istToday } from '../fy';
@@ -476,7 +478,9 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
                     <div className="px-4 pb-2.5 -mt-1">
                       <button
                         type="button"
-                        onClick={() => setOldPaying({ partyId: r.partyId as string, name: r.name, left: oldLeft })}
+                        onClick={() =>
+                          setOldPaying({ partyId: r.partyId as string, name: r.name, left: oldLeft, totalDue: r.total, phone: r.phone ?? undefined })
+                        }
                         className="min-h-10 inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 text-sm font-bold text-emerald-800 cursor-pointer hover:bg-emerald-100"
                         data-testid="receive-old-balance"
                       >
@@ -521,7 +525,15 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
             tone="success"
             icon={<HandCoins className="h-5 w-5" />}
             label={t('receiveOldBalance')}
-            onClick={() => setOldPaying({ partyId: chosenParty.id, name: chosenParty.name, left: chosenOldLeft })}
+            onClick={() =>
+              setOldPaying({
+                partyId: chosenParty.id,
+                name: chosenParty.name,
+                left: chosenOldLeft,
+                totalDue: chosenTotal,
+                phone: chosenParty.phone,
+              })
+            }
             data-testid="receive-old-balance-chosen"
           />
         </div>
@@ -599,6 +611,8 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
       <ReceiveOldBalanceModal
         customer={oldPaying}
         settings={settings}
+        canShare={!isStaff}
+        showToast={showToast}
         onClose={() => setOldPaying(null)}
         onReceived={(paid, received) => {
           const customer = oldPaying;
@@ -976,6 +990,8 @@ export function BillDetailModal({
   const [biltyOpen, setBiltyOpen] = useState(false);
   const [payments, setPayments] = useState<BillPayment[]>([]);
   const [versions, setVersions] = useState<BillVersion[]>([]);
+  // A payment listed under the bill, whose receipt is open.
+  const [pastReceipt, setPastReceipt] = useState<PaymentReceipt | null>(null);
 
   // Payments received later, shown under the bill.
   const loadPayments = (invoiceId: string | null) => {
@@ -1131,7 +1147,15 @@ export function BillDetailModal({
               onChange={() => setBiltyOpen(true)}
             />
           )}
-          <BillDetailBody bill={full} userNames={userNames} payments={payments} versions={versions} />
+          <BillDetailBody
+            bill={full}
+            userNames={userNames}
+            payments={payments}
+            versions={versions}
+            onReceipt={
+              full.billType === 'sale' ? (paymentId) => setPastReceipt(pastBillPaymentReceipt(full, payments, paymentId)) : undefined
+            }
+          />
         </div>
       )}
       <BiltyEditor
@@ -1158,6 +1182,9 @@ export function BillDetailModal({
       <ReceivePaymentModal
         bill={payOpen ? full : null}
         settings={settings}
+        phone={partyPhone}
+        canShare={canShare}
+        showToast={showToast}
         onClose={() => setPayOpen(false)}
         onReceived={(paidAmount, received) => {
           if (!full) return;
@@ -1173,6 +1200,14 @@ export function BillDetailModal({
             'success'
           );
         }}
+      />
+      <PaymentReceiptSheet
+        receipt={pastReceipt}
+        settings={settings}
+        phone={partyPhone}
+        canShare={canShare}
+        showToast={showToast}
+        onClose={() => setPastReceipt(null)}
       />
     </AppModal>
   );
@@ -1242,11 +1277,14 @@ function BillDetailBody({
   userNames,
   payments,
   versions,
+  onReceipt,
 }: {
   bill: ShopInvoice;
   userNames: Record<string, string>;
   payments: BillPayment[];
   versions: BillVersion[];
+  /** Opens the receipt of a payment listed under the bill (print or send it again). */
+  onReceipt?: (paymentId: string) => void;
 }) {
   const { t } = useT();
   const udhaar = bill.total - bill.paidAmount;
@@ -1326,7 +1364,21 @@ function BillDetailBody({
                     {p.createdBy && userNames[p.createdBy] ? ` · ${userNames[p.createdBy]}` : ''}
                   </p>
                 </div>
-                <span className="shrink-0 text-base font-bold text-emerald-700 tabular-nums">{formatRupees(p.amount, true)}</span>
+                <span className="shrink-0 flex items-center gap-2">
+                  <span className="text-base font-bold text-emerald-700 tabular-nums">{formatRupees(p.amount, true)}</span>
+                  {onReceipt && (
+                    <button
+                      type="button"
+                      onClick={() => onReceipt(p.id)}
+                      aria-label={t('receiptFor', { amount: formatRupees(p.amount, true) })}
+                      data-testid="payment-receipt-open"
+                      className="min-h-10 inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 text-sm font-bold text-emerald-800 cursor-pointer hover:bg-emerald-100"
+                    >
+                      <ReceiptText className="h-4 w-4" />
+                      {t('receiptButton')}
+                    </button>
+                  )}
+                </span>
               </li>
             ))}
           </ul>

@@ -6,6 +6,7 @@ import { billLabel, formatBillDate, formatIstTime } from '../fy';
 import { formatQty, formatRupees, mulDivRound } from '../money';
 import { qrMatrix } from '../print/qr';
 import { upiLink, upiPayee, upiQrAmount } from '../print/receipt';
+import { receiptModeLabel, type ReceivedPayment } from '../paymentReceipt';
 import type { ShopInvoice, ShopSettings } from '../types';
 
 const NAVY = '#0F172A';
@@ -14,6 +15,7 @@ const SLATE_500 = '#64748B';
 const SLATE_200 = '#E2E8F0';
 const SLATE_100 = '#F1F5F9';
 const RED = '#B91C1C';
+const GREEN = '#047857';
 const FONT = '"Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, sans-serif';
 
 const W = 1080;
@@ -55,7 +57,12 @@ export function biltyLine(bill: ShopInvoice): string {
     .join('  •  ');
 }
 
-export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings): Promise<HTMLCanvasElement> {
+/**
+ * The bill picture. With `payment`, a "payment received" receipt: the same
+ * bill, titled PAYMENT RECEIPT, with what was received and what is left to
+ * pay (`bill.paidAmount` must include the payment).
+ */
+export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings, payment?: ReceivedPayment): Promise<HTMLCanvasElement> {
   try {
     await document.fonts?.ready;
   } catch {
@@ -116,7 +123,7 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
 
   // --- Title and bill details ---
   let y = headerH + 90;
-  const title = bill.billType === 'sale' && bill.isGst ? 'TAX INVOICE' : TITLES[bill.billType];
+  const title = payment ? 'PAYMENT RECEIPT' : bill.billType === 'sale' && bill.isGst ? 'TAX INVOICE' : TITLES[bill.billType];
   font(40, 800);
   text(title, PAD, y);
   if (bill.status === 'cancelled') {
@@ -126,7 +133,13 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
   font(26, 600);
   text(`Bill No: ${billLabel(bill.billNumber) ?? 'given on upload'}`, W - PAD, y - 14, 'right');
   font(24, 500);
-  text(`${formatBillDate(bill.billDate)}  •  ${formatIstTime(bill.createdAt)}`, W - PAD, y + 22, 'right', SLATE_500);
+  text(
+    payment ? `Bill date: ${formatBillDate(bill.billDate)}` : `${formatBillDate(bill.billDate)}  •  ${formatIstTime(bill.createdAt)}`,
+    W - PAD,
+    y + 22,
+    'right',
+    SLATE_500
+  );
 
   // --- Bill to ---
   y += 60;
@@ -149,6 +162,14 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
     text(fit(bilty, W - PAD * 2 - 56), PAD + 28, infoY, 'left', NAVY);
   }
   y += billToH + 44;
+
+  const due = bill.billType === 'quotation' ? 0 : bill.total - bill.paidAmount;
+
+  // --- Payment received, and what is still to pay ---
+  if (payment) {
+    y = drawPaymentBanner(ctx, y, payment, Math.max(0, due));
+    y += 44;
+  }
 
   // --- Items table ---
   const col = { no: PAD + 20, item: PAD + 70, qty: 640, rate: 820, amount: W - PAD - 20 };
@@ -222,8 +243,12 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
   text(formatRupees(bill.total, true), valueX, y + 58, 'right', '#FFFFFF');
   y += 86 + 44;
 
-  const due = bill.billType === 'quotation' ? 0 : bill.total - bill.paidAmount;
-  if (bill.billType !== 'quotation') {
+  if (payment) {
+    const earlier = Math.max(0, bill.paidAmount - payment.amount);
+    if (earlier > 0) row('Paid earlier', formatRupees(earlier, true), GREEN);
+    row(`Received now (${receiptModeLabel(payment.mode)})`, formatRupees(payment.amount, true), GREEN, 700);
+    row('Balance due', formatRupees(Math.max(0, due), true), due > 0 ? RED : GREEN, 700);
+  } else if (bill.billType !== 'quotation') {
     const paidLabel = { cash: 'Cash', upi: 'UPI', credit: 'Udhaar', partial: 'Part paid' }[bill.paymentMode];
     row(`Paid (${paidLabel})`, formatRupees(bill.paidAmount, true), '#047857');
     if (due > 0) row('Balance due', formatRupees(due, true), RED, 700);
@@ -236,7 +261,8 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
 
   const qrAmount = upiQrAmount(bill);
   const payee = upiPayee(settings);
-  if (payee && bill.billType === 'sale' && bill.status !== 'cancelled') {
+  // A payment receipt has a QR only for a balance still to pay.
+  if (payee && bill.billType === 'sale' && bill.status !== 'cancelled' && (!payment || due > 0)) {
     const matrix = qrMatrix(upiLink(payee.upiId, payee.name, qrAmount, payee.merchantCode));
     const scale = Math.floor(250 / matrix.length);
     const size = matrix.length * scale;
@@ -254,6 +280,13 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
     y = Math.max(y, qy + size + 120);
   }
 
+  if (payment) {
+    y += 40;
+    font(30, 700);
+    text(due > 0 ? 'Thank you for the payment!' : 'Bill fully paid. Thank you!', W / 2, y, 'center', due > 0 ? NAVY : GREEN);
+    y += 10;
+  }
+
   // --- Footer ---
   y += 40;
   ctx.fillStyle = AMBER;
@@ -269,6 +302,37 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings):
   out.height = Math.ceil(y);
   out.getContext('2d')!.drawImage(draft, 0, 0);
   return out;
+}
+
+/**
+ * A wide green box: "PAYMENT RECEIVED ₹1,200 · Cash · 2 Dec 2026, 3:45 pm",
+ * and on the right the balance still to pay. Returns the y under it.
+ */
+export function drawPaymentBanner(ctx: CanvasRenderingContext2D, top: number, payment: ReceivedPayment, dueAfter: number): number {
+  const h = 176;
+  ctx.fillStyle = '#ECFDF5';
+  ctx.beginPath();
+  ctx.roundRect(PAD, top, W - PAD * 2, h, 22);
+  ctx.fill();
+  ctx.fillStyle = GREEN;
+  ctx.fillRect(PAD, top + 24, 8, h - 48);
+
+  const put = (value: string, x: number, y: number, size: number, weight: number, color: string, align: CanvasTextAlign = 'left') => {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.fillText(value, x, y);
+  };
+  const left = PAD + 40;
+  const right = W - PAD - 32;
+  put('PAYMENT RECEIVED', left, top + 50, 24, 700, GREEN);
+  put(formatRupees(payment.amount, true), left, top + 116, 58, 800, GREEN);
+  put(`${receiptModeLabel(payment.mode)}  •  ${formatBillDate(payment.date)}, ${formatIstTime(payment.at)}`, left, top + 154, 24, 600, SLATE_500);
+
+  put('BALANCE DUE', right, top + 50, 24, 700, dueAfter > 0 ? RED : GREEN, 'right');
+  put(formatRupees(dueAfter, true), right, top + 112, 44, 800, dueAfter > 0 ? RED : GREEN, 'right');
+  if (dueAfter <= 0) put('Fully paid', right, top + 154, 24, 700, GREEN, 'right');
+  return top + h;
 }
 
 export function billFileName(bill: ShopInvoice, ext: 'png' | 'pdf'): string {
