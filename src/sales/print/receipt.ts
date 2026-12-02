@@ -7,6 +7,7 @@
  */
 import { formatQty, mulDivRound, type Paise } from '../money';
 import { billLabel, formatIstTime } from '../fy';
+import { receiptModeLabel, type PaymentReceipt, type ReceivedPayment } from '../paymentReceipt';
 import type { ShopInvoice, ShopSettings } from '../types';
 import { qrMatrix } from './qr';
 
@@ -57,6 +58,12 @@ export interface ReceiptOptions {
   billName?: string;
   /** Small line under the name (e.g. "wholesale"). */
   billSubtitle?: string;
+  /**
+   * A "payment received" receipt for this bill: the bill as it is, titled
+   * Payment Receipt, with this payment and the balance left after it.
+   * `bill.paidAmount` must include the payment.
+   */
+  payment?: ReceivedPayment;
 }
 
 /** Characters per line: normal font 12 dots wide, small font 9 dots wide. */
@@ -150,7 +157,7 @@ export function plainAmount(paise: Paise): string {
 }
 
 /** '2026-10-03' -> '03/10/2026' */
-function slashDate(iso: string): string {
+export function slashDate(iso: string): string {
   const [y, m, d] = iso.split('-');
   return d && m && y ? `${d}/${m}/${y}` : iso;
 }
@@ -174,13 +181,12 @@ function fit(text: string, width: number): string {
   return text.length > width ? text.slice(0, width) : text;
 }
 
-export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options: ReceiptOptions): ReceiptLine[] {
+/** Builds receipt lines: adds white space between rows of text, as on the bill. */
+function lineBuilder(widthMm: 58 | 80) {
   const lines: ReceiptLine[] = [];
   // Like the Vyapar bill: the shop name in the normal font at double width,
   // everything else in the small font, not bold, with room between the rows.
-  const width = charsPerLine(options.widthMm ?? 58, true);
-  const col = columns(width);
-  const due = bill.billType === 'quotation' ? 0 : bill.total - bill.paidAmount;
+  const width = charsPerLine(widthMm, true);
   const mono = (text: string, bold = false): ReceiptLine => ({ kind: 'text', text, mono: true, small: true, bold });
   /** Adds a line with a little white space above it when it follows another line of text. */
   const spaced = (line: ReceiptLine) => {
@@ -188,28 +194,53 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
     if (prev && (prev.kind === 'text' || prev.kind === 'pair')) lines.push({ kind: 'gap', dots: LINE_GAP });
     lines.push(line);
   };
-
   const centred = (text: string): Extract<ReceiptLine, { kind: 'text' }> => ({ kind: 'text', text, align: 'center', small: true });
-  lines.push({ kind: 'text', text: options.billName?.trim() || settings.shopName, align: 'center', wide: true });
-  if (options.billSubtitle?.trim()) spaced(centred(options.billSubtitle.trim()));
-  if (settings.address) spaced(centred(settings.address));
-  if (settings.phone) spaced(centred(`Ph.No.: ${settings.phone}`));
-  if (bill.isGst && settings.gstin) spaced(centred(`GSTIN: ${settings.gstin}`));
-  lines.push({ kind: 'rule' });
+  // Totals:   label   :   amount
+  const label = width >= 48 ? 20 : 14;
+  const total = (name: string, amount: string, bold = false) =>
+    spaced(mono(`  ${name.padEnd(label)}:${amount.padStart(width - 3 - label)}`, bold));
+  /** Shop name, address, phone (and GSTIN), the same on every printout. */
+  const shopHeader = (settings: ShopSettings, options: ReceiptOptions, gst: boolean) => {
+    lines.push({ kind: 'text', text: options.billName?.trim() || settings.shopName, align: 'center', wide: true });
+    if (options.billSubtitle?.trim()) spaced(centred(options.billSubtitle.trim()));
+    if (settings.address) spaced(centred(settings.address));
+    if (settings.phone) spaced(centred(`Ph.No.: ${settings.phone}`));
+    if (gst && settings.gstin) spaced(centred(`GSTIN: ${settings.gstin}`));
+    lines.push({ kind: 'rule' });
+  };
+  return { lines, width, mono, spaced, centred, total, shopHeader };
+}
+
+export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options: ReceiptOptions): ReceiptLine[] {
+  const { lines, width, mono, spaced, centred, total, shopHeader } = lineBuilder(options.widthMm ?? 58);
+  const col = columns(width);
+  const due = bill.billType === 'quotation' ? 0 : bill.total - bill.paidAmount;
+  const payment = bill.billType === 'sale' ? options.payment : undefined;
+
+  shopHeader(settings, options, bill.isGst);
 
   // Bill details
-  const title =
-    bill.billType === 'quotation'
+  const title = payment
+    ? 'Payment Receipt'
+    : bill.billType === 'quotation'
       ? 'Estimate'
       : bill.billType === 'purchase'
         ? 'Purchase'
         : bill.isGst
           ? 'Tax Invoice'
           : 'Invoice';
-  lines.push(centred(title));
+  lines.push(payment ? { ...centred(title), bold: true } : centred(title));
   if (bill.status === 'cancelled') spaced({ ...centred('*** CANCELLED ***'), bold: true });
-  spaced({ kind: 'pair', left: bill.partyName || 'Cash Sale', right: `Date: ${slashDate(bill.billDate)}`, small: true });
-  spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: formatIstTime(bill.createdAt), small: true });
+  if (payment) {
+    // The day the money came; the bill's own date under it.
+    spaced({ kind: 'pair', left: bill.partyName || 'Cash Sale', right: `Date: ${slashDate(payment.date)}`, small: true });
+    spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: formatIstTime(payment.at), small: true });
+    spaced({ kind: 'text', text: `Bill date: ${slashDate(bill.billDate)}`, small: true });
+    spaced({ kind: 'text', text: `Payment mode: ${receiptModeLabel(payment.mode)}`, small: true });
+  } else {
+    spaced({ kind: 'pair', left: bill.partyName || 'Cash Sale', right: `Date: ${slashDate(bill.billDate)}`, small: true });
+    spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: formatIstTime(bill.createdAt), small: true });
+  }
   if (bill.partyGstin) spaced({ kind: 'text', text: `GSTIN: ${bill.partyGstin}`, small: true });
   // Which transport the goods went by.
   if (bill.billType === 'sale' && bill.bilty && (bill.bilty.biltyNo || bill.bilty.transportName)) {
@@ -253,11 +284,6 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
   });
   lines.push({ kind: 'rule' });
 
-  // Totals:   label   :   amount
-  const label = width >= 48 ? 20 : 14;
-  const total = (name: string, amount: string, bold = false) =>
-    spaced(mono(`  ${name.padEnd(label)}:${amount.padStart(width - 3 - label)}`, bold));
-
   lines.push(mono(plainAmount(bill.itemsTotal).padStart(width)));
   if (bill.discount > 0) {
     const pct = bill.discountPercent !== null ? ` ${bill.discountPercent / 100}%` : '';
@@ -279,16 +305,29 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
   total('Total', plainAmount(bill.total));
   // With a QR, Received and Balance go beside it; without one, under the total.
   const payee = upiPayee(settings, options.billName?.trim() || settings.shopName);
-  const qrShown = Boolean(options.showUpiQr && payee && bill.billType === 'sale' && bill.status !== 'cancelled');
-  const side: SideItem[] =
-    bill.billType === 'quotation'
-      ? []
-      : [
-          { label: 'Received', value: plainAmount(bill.paidAmount) },
-          { label: 'Balance', value: plainAmount(Math.max(0, due)), strong: due > 0 },
-        ];
+  // A payment receipt shows a QR only for a balance still to pay.
+  const qrShown = Boolean(
+    options.showUpiQr && payee && bill.billType === 'sale' && bill.status !== 'cancelled' && (!payment || due > 0)
+  );
+  let side: SideItem[];
+  if (payment) {
+    // What was paid before, what came now; the balance still to pay goes beside the QR.
+    const earlier = Math.max(0, bill.paidAmount - payment.amount);
+    if (earlier > 0) total('Paid earlier', plainAmount(earlier));
+    total('Received now', plainAmount(payment.amount), true);
+    side = [{ label: 'Balance due', value: plainAmount(Math.max(0, due)), strong: due > 0 }];
+  } else {
+    side =
+      bill.billType === 'quotation'
+        ? []
+        : [
+            { label: 'Received', value: plainAmount(bill.paidAmount) },
+            { label: 'Balance', value: plainAmount(Math.max(0, due)), strong: due > 0 },
+          ];
+  }
   if (!qrShown) for (const item of side) total(item.label, item.value, item.strong);
   if (bill.isGst && bill.ratesIncludeGst) spaced({ kind: 'text', text: '(GST included in rates)', align: 'center', small: true });
+  if (payment) spaced({ ...centred(due > 0 ? 'Thank you for the payment' : 'Bill fully paid. Thank you!'), bold: true });
 
   // UPI QR on every sale bill: with the amount due (or the UPI total), else plain.
   // The QR comes last, so the bill itself is complete whatever the printer does with it.
@@ -300,6 +339,61 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
       data: printedUpiLink(payee.upiId, payee.name, upiQrAmount(bill), payee.merchantCode),
       side,
     });
+  }
+  lines.push({ kind: 'feed', lines: 3 });
+  return lines;
+}
+
+/**
+ * The printout for a payment receipt. On one bill: the bill itself with the
+ * payment and the balance left (see `payment` in ReceiptOptions). On the
+ * customer's account: what the money went towards, and what is left to pay.
+ */
+export function layoutPaymentReceipt(receipt: PaymentReceipt, settings: ShopSettings, options: ReceiptOptions): ReceiptLine[] {
+  if (receipt.kind === 'bill') return layoutReceipt(receipt.bill, settings, { ...options, payment: receipt.payment });
+
+  const { lines, width, mono, spaced, centred, total, shopHeader } = lineBuilder(options.widthMm ?? 58);
+  const { payment, dueAfter } = receipt;
+  shopHeader(settings, options, Boolean(receipt.partyGstin));
+
+  lines.push({ ...centred('Payment Receipt'), bold: true });
+  spaced({ kind: 'pair', left: receipt.partyName || 'Customer', right: `Date: ${slashDate(payment.date)}`, small: true });
+  spaced({ kind: 'pair', left: `Payment mode: ${receiptModeLabel(payment.mode)}`, right: formatIstTime(payment.at), small: true });
+  if (receipt.partyGstin) spaced({ kind: 'text', text: `GSTIN: ${receipt.partyGstin}`, small: true });
+  lines.push({ kind: 'rule' });
+
+  // Towards                 Amount
+  const amountWidth = width >= 64 ? 12 : 10;
+  lines.push(mono('Towards'.padEnd(width - amountWidth) + 'Amount'.padStart(amountWidth)));
+  lines.push({ kind: 'rule' });
+  receipt.parts.forEach((part, i) => {
+    if (i > 0) lines.push({ kind: 'gap', dots: ITEM_GAP });
+    const amount = `${NUMBER_GAP}${plainAmount(part.amount)}`.padStart(amountWidth);
+    const name =
+      part.kind === 'old'
+        ? 'Old balance'
+        : `Bill ${billLabel(part.billNumber) ?? ''} (${slashDate(part.billDate)})`.replace('Bill  (', 'Bill (');
+    const nameWidth = width - amount.length;
+    const rows = wrapText(name, nameWidth);
+    lines.push(mono(fit(rows[0], nameWidth).padEnd(nameWidth) + amount));
+    for (const rest of rows.slice(1)) lines.push(mono(fit(rest, width)));
+    if (part.kind === 'bill') {
+      lines.push(mono(`  ${part.leftAfter > 0 ? `Left on bill: ${plainAmount(part.leftAfter)}` : 'Bill cleared'}`));
+    }
+  });
+  lines.push({ kind: 'rule' });
+
+  if (receipt.dueBefore > 0) total('Due before', plainAmount(receipt.dueBefore));
+  total('Received now', plainAmount(payment.amount), true);
+  const payee = upiPayee(settings, options.billName?.trim() || settings.shopName);
+  const qrShown = Boolean(options.showUpiQr && payee && dueAfter > 0);
+  const side: SideItem[] = [{ label: 'Balance due', value: plainAmount(dueAfter), strong: dueAfter > 0 }];
+  if (!qrShown) for (const item of side) total(item.label, item.value, item.strong);
+  spaced({ ...centred(dueAfter > 0 ? 'Thank you for the payment' : 'All paid. Thank you!'), bold: true });
+
+  if (qrShown && payee) {
+    lines.push({ kind: 'feed', lines: 1 });
+    lines.push({ kind: 'qr', data: printedUpiLink(payee.upiId, payee.name, dueAfter, payee.merchantCode), side });
   }
   lines.push({ kind: 'feed', lines: 3 });
   return lines;

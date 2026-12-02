@@ -4,17 +4,33 @@ import { AppModal } from '../../components/AppModal';
 import { describeDbError } from '../../lib/dbErrors';
 import { planAccountPayment, type CustomerAccount, type PaymentPiece } from '../account';
 import { receiveOldBalanceRpc, receivePaymentRpc } from '../db';
-import { billLabel, formatBillDate } from '../fy';
+import { billLabel, formatBillDate, istToday } from '../fy';
 import { newId } from '../ids';
 import { useT } from '../i18n';
 import { formatRupees, paiseToInput, parsePaise, type Paise } from '../money';
+import { accountPaymentReceipt, billPaymentReceipt, oldBalanceReceipt, type PaymentReceipt, type ReceivedPayment } from '../paymentReceipt';
 import { upiLink, upiPayee } from '../print/receipt';
 import type { PaidMode, ShopInvoice, ShopSettings } from '../types';
+import { PaymentReceiptSheet } from './PaymentReceiptSheet';
 import { QrSvg } from './PrintUi';
 import { FormError } from '../../components/FormInput';
 import { ActionButton } from './ui';
 
-interface ReceivePaymentModalProps {
+/** After a payment is saved, its receipt opens: print it, or send it on WhatsApp. */
+interface ReceiptProps {
+  /** Customer phone, for WhatsApp. */
+  phone?: string;
+  /** False for staff: they print the receipt but do not send it. */
+  canShare?: boolean;
+  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+/** The payment just saved: now, today (India time). */
+function paidNow(amount: Paise, mode: PaidMode): ReceivedPayment {
+  return { amount, mode, date: istToday(), at: new Date().toISOString() };
+}
+
+interface ReceivePaymentModalProps extends ReceiptProps {
   /** The udhaar / part-paid bill; null closes the sheet. */
   bill: ShopInvoice | null;
   settings: ShopSettings | null;
@@ -23,9 +39,10 @@ interface ReceivePaymentModalProps {
   onReceived: (paidAmount: number, received: number) => void;
 }
 
-/** Money received later against an udhaar bill: amount, cash or UPI, save. */
-export function ReceivePaymentModal({ bill, settings, onClose, onReceived }: ReceivePaymentModalProps) {
+/** Money received later against an udhaar bill: amount, cash or UPI, save; then its receipt. */
+export function ReceivePaymentModal({ bill, settings, onClose, onReceived, phone, canShare, showToast }: ReceivePaymentModalProps) {
   const { t } = useT();
+  const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
   const target: PaymentTarget | null = bill
     ? {
         key: bill.clientId,
@@ -36,10 +53,23 @@ export function ReceivePaymentModal({ bill, settings, onClose, onReceived }: Rec
         save: async (clientId, amount, mode) => {
           const paidAmount = await receivePaymentRpc({ clientId, invoiceId: bill.id as string, amount, mode });
           onReceived(paidAmount, amount);
+          setReceipt(billPaymentReceipt({ ...bill, paidAmount }, paidNow(amount, mode)));
         },
       }
     : null;
-  return <PaymentSheet target={target} settings={settings} onClose={onClose} />;
+  return (
+    <>
+      <PaymentSheet target={target} settings={settings} onClose={onClose} />
+      <PaymentReceiptSheet
+        receipt={receipt}
+        settings={settings}
+        phone={phone}
+        canShare={canShare}
+        showToast={showToast}
+        onClose={() => setReceipt(null)}
+      />
+    </>
+  );
 }
 
 /** A customer's old balance (from before the app) that is still to be paid. */
@@ -48,6 +78,9 @@ export interface OldBalanceDue {
   name: string;
   /** Old balance less what they already paid towards it. */
   left: Paise;
+  /** Everything they owe (old balance and bills), for the balance on the receipt. */
+  totalDue?: Paise;
+  phone?: string;
 }
 
 /** Money a customer paid towards their old balance: amount, cash or UPI, save. */
@@ -56,7 +89,9 @@ export function ReceiveOldBalanceModal({
   settings,
   onClose,
   onReceived,
-}: {
+  canShare,
+  showToast,
+}: ReceiptProps & {
   customer: OldBalanceDue | null;
   settings: ShopSettings | null;
   onClose: () => void;
@@ -64,6 +99,7 @@ export function ReceiveOldBalanceModal({
   onReceived: (paidOnAccount: Paise, received: Paise) => void;
 }) {
   const { t } = useT();
+  const [receipt, setReceipt] = useState<{ receipt: PaymentReceipt; phone?: string } | null>(null);
   const target: PaymentTarget | null = customer
     ? {
         key: `old:${customer.partyId}`,
@@ -76,10 +112,24 @@ export function ReceiveOldBalanceModal({
         save: async (clientId, amount, mode) => {
           const paid = await receiveOldBalanceRpc({ clientId, partyId: customer.partyId, amount, mode });
           onReceived(paid, amount);
+          const owed = Math.max(customer.left, customer.totalDue ?? 0);
+          setReceipt({ receipt: oldBalanceReceipt({ name: customer.name }, paidNow(amount, mode), owed), phone: customer.phone });
         },
       }
     : null;
-  return <PaymentSheet target={target} settings={settings} onClose={onClose} />;
+  return (
+    <>
+      <PaymentSheet target={target} settings={settings} onClose={onClose} />
+      <PaymentReceiptSheet
+        receipt={receipt?.receipt ?? null}
+        settings={settings}
+        phone={receipt?.phone}
+        canShare={canShare}
+        showToast={showToast}
+        onClose={() => setReceipt(null)}
+      />
+    </>
+  );
 }
 
 /** The customer whose account page is open, and what they owe. */
@@ -89,6 +139,8 @@ export interface AccountPaymentDue {
   account: CustomerAccount;
   /** The most that can be received (see accountReceivable). */
   receivable: Paise;
+  phone?: string;
+  gstin?: string;
 }
 
 /**
@@ -102,13 +154,16 @@ export function ReceiveAccountPaymentModal({
   settings,
   onClose,
   onReceived,
-}: {
+  canShare,
+  showToast,
+}: ReceiptProps & {
   customer: AccountPaymentDue | null;
   settings: ShopSettings | null;
   onClose: () => void;
   onReceived: (received: Paise, problem?: string) => void;
 }) {
   const { t } = useT();
+  const [receipt, setReceipt] = useState<{ receipt: PaymentReceipt; phone?: string } | null>(null);
   // One id per part of one attempt: a retry after a slow answer saves each part once.
   const pieceIds = useRef(new Map<string, string>());
   const target: PaymentTarget | null = customer
@@ -133,6 +188,18 @@ export function ReceiveAccountPaymentModal({
             return id;
           };
           let saved = 0;
+          // The receipt shows what was saved, even when the rest could not be.
+          const showReceipt = () =>
+            setReceipt({
+              receipt: accountPaymentReceipt(
+                { name: customer.name, gstin: customer.gstin },
+                customer.account.total,
+                pieces,
+                saved,
+                { mode, date: istToday(), at: new Date().toISOString() }
+              ),
+              phone: customer.phone,
+            });
           for (const piece of pieces) {
             try {
               if (piece.kind === 'old') {
@@ -145,15 +212,29 @@ export function ReceiveAccountPaymentModal({
               if (saved === 0) throw err;
               const { message = '' } = (err ?? {}) as { message?: string };
               onReceived(saved, message || t('receivePaymentFailed'));
+              showReceipt();
               return;
             }
             saved += piece.amount;
           }
           onReceived(saved);
+          showReceipt();
         },
       }
     : null;
-  return <PaymentSheet target={target} settings={settings} onClose={onClose} />;
+  return (
+    <>
+      <PaymentSheet target={target} settings={settings} onClose={onClose} />
+      <PaymentReceiptSheet
+        receipt={receipt?.receipt ?? null}
+        settings={settings}
+        phone={receipt?.phone}
+        canShare={canShare}
+        showToast={showToast}
+        onClose={() => setReceipt(null)}
+      />
+    </>
+  );
 }
 
 /** Where the money goes: old balance, then each bill (cleared or part). */

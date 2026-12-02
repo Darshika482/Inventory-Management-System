@@ -190,7 +190,9 @@ export function CustomerAccountModal({
                   tone="success"
                   icon={<HandCoins className="h-5 w-5" />}
                   label={t('receivePayment')}
-                  onClick={() => setPaying({ partyId: party.id, name: party.name, account, receivable })}
+                  onClick={() =>
+                    setPaying({ partyId: party.id, name: party.name, account, receivable, phone: party.phone, gstin: party.gstin })
+                  }
                   className="flex-1 basis-full sm:basis-0"
                   data-testid="account-receive-payment"
                 />
@@ -298,6 +300,7 @@ export function CustomerAccountModal({
       <ReceiveAccountPaymentModal
         customer={paying}
         settings={settings}
+        showToast={showToast}
         onClose={() => setPaying(null)}
         onReceived={(received, problem) => {
           const customer = paying;
