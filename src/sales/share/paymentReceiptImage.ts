@@ -60,6 +60,32 @@ export async function drawPaymentReceiptCanvas(receipt: PaymentReceipt, settings
     ctx.fill();
   };
 
+  /** A bold tag under a bill: green "✓ BILL CLEARED", or red "₹300.00 LEFT ON THIS BILL". */
+  const drawStatusTag = (top: number, leftAfter: number) => {
+    const cleared = leftAfter <= 0;
+    const label = cleared ? 'BILL CLEARED' : `${formatRupees(leftAfter, true)} LEFT ON THIS BILL`;
+    font(24, 800);
+    const tickW = cleared ? 34 : 0;
+    const w = ctx.measureText(label).width + tickW + 40;
+    const h = 46;
+    const x = PAD + 24;
+    roundRect(x, top, w, h, h / 2, cleared ? '#DCFCE7' : '#FEE2E2');
+    const color = cleared ? GREEN : RED;
+    if (cleared) {
+      // A drawn tick: the font may not have one.
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x + 20, top + 24);
+      ctx.lineTo(x + 28, top + 32);
+      ctx.lineTo(x + 42, top + 15);
+      ctx.stroke();
+    }
+    text(label, x + 20 + tickW, top + 32, 'left', color);
+  };
+
   const shopName = settings.shopName || 'Akshay Traders';
   const { payment, dueAfter } = receipt;
   ctx.textBaseline = 'alphabetic';
@@ -117,7 +143,8 @@ export async function drawPaymentReceiptCanvas(receipt: PaymentReceipt, settings
   text('AMOUNT', W - PAD - 24, y + 39, 'right', '#FFFFFF');
   y += 60;
   receipt.parts.forEach((part, i) => {
-    const rowH = part.kind === 'bill' ? 92 : 72;
+    // Bills get room for a clear status tag under the name, with space around it.
+    const rowH = part.kind === 'bill' ? 150 : 96;
     if (i % 2 === 1) {
       ctx.fillStyle = '#F8FAFC';
       ctx.fillRect(PAD, y, W - PAD * 2, rowH);
@@ -127,19 +154,10 @@ export async function drawPaymentReceiptCanvas(receipt: PaymentReceipt, settings
       part.kind === 'old'
         ? 'Old balance'
         : `Bill ${billLabel(part.billNumber) ?? ''}  •  ${formatBillDate(part.billDate)}`.replace('Bill   •', 'Bill  •');
-    text(fit(label, W - PAD * 2 - 300), PAD + 24, y + 46);
-    if (part.kind === 'bill') {
-      font(22, 600);
-      text(
-        part.leftAfter > 0 ? `Left on this bill: ${formatRupees(part.leftAfter, true)}` : 'Bill cleared',
-        PAD + 24,
-        y + 78,
-        'left',
-        part.leftAfter > 0 ? RED : GREEN
-      );
-    }
+    text(fit(label, W - PAD * 2 - 300), PAD + 24, y + 58);
     font(28, 700);
-    text(formatRupees(part.amount, true), W - PAD - 24, y + 46, 'right', GREEN);
+    text(formatRupees(part.amount, true), W - PAD - 24, y + 58, 'right', GREEN);
+    if (part.kind === 'bill') drawStatusTag(y + 82, part.leftAfter);
     y += rowH;
     ctx.fillStyle = SLATE_200;
     ctx.fillRect(PAD, y - 1, W - PAD * 2, 1);

@@ -367,7 +367,8 @@ export function layoutPaymentReceipt(receipt: PaymentReceipt, settings: ShopSett
   lines.push(mono('Towards'.padEnd(width - amountWidth) + 'Amount'.padStart(amountWidth)));
   lines.push({ kind: 'rule' });
   receipt.parts.forEach((part, i) => {
-    if (i > 0) lines.push({ kind: 'gap', dots: ITEM_GAP });
+    // More room between the parts than between bill items: each part has two lines.
+    if (i > 0) lines.push({ kind: 'gap', dots: ITEM_GAP * 2 });
     const amount = `${NUMBER_GAP}${plainAmount(part.amount)}`.padStart(amountWidth);
     const name =
       part.kind === 'old'
@@ -378,7 +379,9 @@ export function layoutPaymentReceipt(receipt: PaymentReceipt, settings: ShopSett
     lines.push(mono(fit(rows[0], nameWidth).padEnd(nameWidth) + amount));
     for (const rest of rows.slice(1)) lines.push(mono(fit(rest, width)));
     if (part.kind === 'bill') {
-      lines.push(mono(`  ${part.leftAfter > 0 ? `Left on bill: ${plainAmount(part.leftAfter)}` : 'Bill cleared'}`));
+      // Its own bold line, with space above, so it is easy to see.
+      lines.push({ kind: 'gap', dots: LINE_GAP });
+      lines.push(mono(`  ${part.leftAfter > 0 ? `>> Left on bill: ${plainAmount(part.leftAfter)}` : '>> BILL CLEARED <<'}`, true));
     }
   });
   lines.push({ kind: 'rule' });
