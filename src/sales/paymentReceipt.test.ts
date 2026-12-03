@@ -173,8 +173,8 @@ describe('payment receipt printout', () => {
       expect(text).toContain('Payment mode: Cash');
       expect(text).toContain('Old balance');
       expect(text).toContain(`Bill ${billLabel(bill.billNumber)} (20/11/2026)`);
-      expect(text).toContain('Bill cleared');
-      expect(text).toContain('Left on bill: 300');
+      expect(text).toContain('>> BILL CLEARED <<');
+      expect(text).toContain('>> Left on bill: 300');
       expect(text).toMatch(/Due before\s+:\s+1400\n/);
       expect(text).toMatch(/Received now\s+:\s+1100\n/);
       expect(text).toMatch(/Balance due\s+:\s+300\n/);
