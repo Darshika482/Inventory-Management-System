@@ -106,6 +106,11 @@ export function PaymentReceiptSheet({ receipt, settings, phone, canShare = true,
             <p className="text-sm font-semibold text-[#166534]/80">
               {modeText(receipt.payment.mode, t)} · {formatBillDate(receipt.payment.date)}, {formatIstTime(receipt.payment.at)}
             </p>
+            {(receipt.payment.settled ?? 0) > 0 && (
+              <p className="text-sm font-semibold text-slate-600" data-testid="receipt-settled">
+                {t('receiptSettled', { amount: formatRupees(receipt.payment.settled ?? 0, true) })}
+              </p>
+            )}
             <div className={`rounded-lg px-3 py-2 ${amounts.dueAfter > 0 ? 'bg-white text-red-700' : 'bg-white text-[#166534]'}`}>
               <p className="text-xs font-bold">{receipt.kind === 'bill' ? t('receiptBillBalance') : t('receiptBalance')}</p>
               <p className="text-xl font-extrabold tabular-nums" data-testid="receipt-balance">

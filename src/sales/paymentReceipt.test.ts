@@ -118,6 +118,27 @@ describe('payment receipt amounts', () => {
     expect(some.kind === 'account' && some.parts.length).toBe(2);
     expect(receiptAmounts(some).dueAfter).toBe(50000);
   });
+
+  it('settling the rest: the bill shows cleared, nothing left, settled not counted as paid earlier', () => {
+    // Bill ₹1,000, ₹300 paid before; now ₹695 received and ₹5 let go.
+    const onBill = billPaymentReceipt({ ...bill, paidAmount: 100000 }, { ...now, amount: 69500, settled: 500 });
+    expect(receiptAmounts(onBill)).toEqual({ received: 69500, paidEarlier: 30000, dueAfter: 0 });
+    const text = rows(layoutPaymentReceipt(onBill, settings, { hindi: false, showUpiQr: false, widthMm: 58 })).join('\n');
+    expect(text).toContain('Settled');
+
+    const pieces: PaymentPiece[] = [
+      { kind: 'old', amount: 10000 },
+      { kind: 'bill', clientId: 'c-1', invoiceId: 'inv-1', billNumber: bill.billNumber, billDate: bill.billDate, due: 1650, amount: 1650 },
+    ];
+    // ₹110 received, ₹6.50 of the bill let go.
+    const acct = accountPaymentReceipt({ name: 'Ramesh Kirana' }, 11650, pieces, 11000, now, 650);
+    expect(receiptAmounts(acct).dueAfter).toBe(0);
+    expect(acct.kind === 'account' && acct.parts).toEqual([
+      { kind: 'old', amount: 10000 },
+      { kind: 'bill', billNumber: bill.billNumber, billDate: bill.billDate, amount: 1000, leftAfter: 0 },
+    ]);
+    expect(acct.payment.settled).toBe(650);
+  });
 });
 
 describe('payment receipt printout', () => {

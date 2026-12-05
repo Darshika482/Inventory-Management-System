@@ -244,9 +244,11 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings, 
   y += 86 + 44;
 
   if (payment) {
-    const earlier = Math.max(0, bill.paidAmount - payment.amount);
+    const settled = payment.settled ?? 0;
+    const earlier = Math.max(0, bill.paidAmount - payment.amount - settled);
     if (earlier > 0) row('Paid earlier', formatRupees(earlier, true), GREEN);
     row(`Received now (${receiptModeLabel(payment.mode)})`, formatRupees(payment.amount, true), GREEN, 700);
+    if (settled > 0) row('Settled (let go)', formatRupees(settled, true), SLATE_500);
     row('Balance due', formatRupees(Math.max(0, due), true), due > 0 ? RED : GREEN, 700);
   } else if (bill.billType !== 'quotation') {
     const paidLabel = { cash: 'Cash', upi: 'UPI', credit: 'Udhaar', partial: 'Part paid' }[bill.paymentMode];

@@ -24,6 +24,8 @@ export interface ReceivedPayment {
   date: string;
   /** When it was saved (ISO timestamp), for the time on the receipt. */
   at: string;
+  /** Written off at the same time (settled, not received). */
+  settled?: Paise;
 }
 
 /** What part of an account payment went where. */
@@ -55,7 +57,7 @@ export function receiptAmounts(receipt: PaymentReceipt): { received: Paise; paid
     const { bill, payment } = receipt;
     return {
       received: payment.amount,
-      paidEarlier: Math.max(0, bill.paidAmount - payment.amount),
+      paidEarlier: Math.max(0, bill.paidAmount - payment.amount - (payment.settled ?? 0)),
       dueAfter: Math.max(0, bill.total - bill.paidAmount),
     };
   }
@@ -103,7 +105,7 @@ export function oldBalanceReceipt(
     partyGstin: customer.gstin ?? '',
     payment,
     dueBefore: owedBefore,
-    dueAfter: Math.max(0, owedBefore - payment.amount),
+    dueAfter: Math.max(0, owedBefore - payment.amount - (payment.settled ?? 0)),
     parts: [{ kind: 'old', amount: payment.amount }],
   };
 }
@@ -112,33 +114,46 @@ export function oldBalanceReceipt(
  * A receipt for money received from the customer's account page. `pieces` is
  * where the money was planned to go; when only some of it could be saved,
  * `saved` is how much, and only the parts saved (the first ones) are shown.
+ * `settled`: let go of at the same time, after the money (the parts it covers
+ * are left out of the list, but a bill the money and the settling clear shows
+ * as cleared).
  */
 export function accountPaymentReceipt(
   customer: { name: string; gstin?: string },
   owedBefore: Paise,
   pieces: PaymentPiece[],
   saved: Paise,
-  payment: Omit<ReceivedPayment, 'amount'>
+  payment: Omit<ReceivedPayment, 'amount'>,
+  settled: Paise = 0
 ): PaymentReceipt {
   const parts: ReceiptPart[] = [];
   let left = saved;
+  let settleLeft = settled;
   for (const piece of pieces) {
     if (left <= 0) break;
     const amount = Math.min(piece.amount, left);
     left -= amount;
+    const settledHere = Math.min(piece.amount - amount, settleLeft);
+    settleLeft -= settledHere;
     parts.push(
       piece.kind === 'old'
         ? { kind: 'old', amount }
-        : { kind: 'bill', billNumber: piece.billNumber, billDate: piece.billDate, amount, leftAfter: piece.due - amount }
+        : {
+            kind: 'bill',
+            billNumber: piece.billNumber,
+            billDate: piece.billDate,
+            amount,
+            leftAfter: piece.due - amount - settledHere,
+          }
     );
   }
   return {
     kind: 'account',
     partyName: customer.name,
     partyGstin: customer.gstin ?? '',
-    payment: { ...payment, amount: saved },
+    payment: { ...payment, amount: saved, ...(settled > 0 ? { settled } : {}) },
     dueBefore: owedBefore,
-    dueAfter: Math.max(0, owedBefore - saved),
+    dueAfter: Math.max(0, owedBefore - saved - settled),
     parts,
   };
 }
@@ -147,5 +162,6 @@ export function accountPaymentReceipt(
 export function receiptModeLabel(mode: string): string {
   if (mode === 'cash') return 'Cash';
   if (mode === 'upi') return 'UPI';
+  if (mode === 'settled') return 'Settled';
   return mode ? mode[0].toUpperCase() + mode.slice(1) : '';
 }

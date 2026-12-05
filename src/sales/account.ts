@@ -170,3 +170,13 @@ export function planAccountPayment(account: CustomerAccount, amount: Paise): Pay
   }
   return pieces;
 }
+
+/** For each part, how much is paid with the money (first parts first) and how much is settled. */
+export function splitPaidSettled(pieces: PaymentPiece[], paid: Paise): { paid: Paise; settled: Paise }[] {
+  let money = paid;
+  return pieces.map((piece) => {
+    const fromMoney = Math.max(0, Math.min(piece.amount, money));
+    money -= fromMoney;
+    return { paid: fromMoney, settled: piece.amount - fromMoney };
+  });
+}

@@ -9,6 +9,7 @@ import { newId } from './ids';
 import type {
   Language,
   PaidMode,
+  ReceiveMode,
   PartyType,
   PaymentMode,
   ShopCategory,
@@ -670,7 +671,7 @@ export async function receivePaymentRpc(input: {
   clientId: string;
   invoiceId: string;
   amount: number;
-  mode: PaidMode;
+  mode: ReceiveMode;
 }): Promise<number> {
   const data = await runDb<{ paid_amount: Num }>((signal) =>
     assertSupabase()
@@ -861,7 +862,7 @@ export async function receiveOldBalanceRpc(input: {
   clientId: string;
   partyId: string;
   amount: Paise;
-  mode: PaidMode;
+  mode: ReceiveMode;
 }): Promise<Paise> {
   const data = await runDb<{ paid_on_account: Num }>((signal) =>
     assertSupabase()
