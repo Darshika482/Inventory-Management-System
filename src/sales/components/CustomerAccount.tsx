@@ -122,13 +122,25 @@ export function CustomerAccountModal({
   const receivable = account ? accountReceivable(account) : 0;
   const summary = account
     ? [
-        account.oldBalance !== 0 ? t('remindOld', { amount: formatRupees(account.oldBalance) }) : '',
+        // What is left of the old balance (not what it was), so a paid-off one does not look owed.
+        account.oldBalance < 0
+          ? t('remindOld', { amount: formatRupees(account.oldBalance) })
+          : account.oldBalance > 0 && account.oldLeft === 0
+            ? t('acctOldCleared')
+            : account.oldBalance > 0 && account.paidOnAccount > 0
+              ? t('acctOldLeft', { amount: formatRupees(account.oldLeft) })
+              : account.oldBalance > 0
+                ? t('remindOld', { amount: formatRupees(account.oldBalance) })
+                : '',
         account.dueCount === 1
           ? t('remindOneBill', { amount: formatRupees(account.billsDue) })
           : account.dueCount > 1
             ? t('remindBills', { n: account.dueCount, amount: formatRupees(account.billsDue) })
             : '',
-        account.paidOnAccount > 0 ? t('remindPaidOnAccount', { amount: formatRupees(account.paidOnAccount) }) : '',
+        // Paid on account beyond the old balance (only when there was none to take it).
+        account.oldBalance <= 0 && account.paidOnAccount > 0
+          ? t('remindPaidOnAccount', { amount: formatRupees(account.paidOnAccount) })
+          : '',
       ]
         .filter(Boolean)
         .join(' · ')
@@ -302,19 +314,18 @@ export function CustomerAccountModal({
         settings={settings}
         showToast={showToast}
         onClose={() => setPaying(null)}
-        onReceived={(received, problem) => {
+        onReceived={(received, settled, problem) => {
           const customer = paying;
           setPaying(null);
           if (!customer) return;
+          const left = formatRupees(Math.max(0, customer.account.total - received - settled));
           if (problem) {
-            showToast(t('acctPaymentPartial', { amount: formatRupees(received), name: customer.name, problem }), 'error');
+            showToast(t('acctPaymentPartial', { amount: formatRupees(received + settled), name: customer.name, problem }), 'error');
           } else {
             showToast(
-              t('acctPaymentReceived', {
-                amount: formatRupees(received),
-                name: customer.name,
-                left: formatRupees(Math.max(0, customer.account.total - received)),
-              }),
+              received > 0
+                ? t('acctPaymentReceived', { amount: formatRupees(received), name: customer.name, left })
+                : t('settleSaved', { amount: formatRupees(settled), name: customer.name, left }),
               'success'
             );
           }
@@ -341,6 +352,7 @@ export function CustomerAccountModal({
 function modeLabel(mode: string, t: (key: TranslationKey) => string): string {
   if (mode === 'cash') return t('pay_cash');
   if (mode === 'upi') return t('pay_upi');
+  if (mode === 'settled') return t('pay_settled');
   return mode.charAt(0).toUpperCase() + mode.slice(1);
 }
 
@@ -363,7 +375,7 @@ function UdhaarParts({ parts, total, onOpenBill }: { parts: UdhaarPart[]; total:
               return (
                 <PartRow
                   key={`paid-${i}`}
-                  label={t('partPaidOld', { date: formatBillDate(part.paymentDate) })}
+                  label={t(part.mode === 'settled' ? 'partSettledOld' : 'partPaidOld', { date: formatBillDate(part.paymentDate) })}
                   hint={modeLabel(part.mode, t)}
                   amount={`− ${formatRupees(part.amount)}`}
                   tone="minus"

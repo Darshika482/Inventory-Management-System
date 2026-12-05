@@ -176,6 +176,7 @@ export async function drawPaymentReceiptCanvas(receipt: PaymentReceipt, settings
   };
   if (receipt.dueBefore > 0) row('Due before', formatRupees(receipt.dueBefore, true));
   row('Received now', `− ${formatRupees(payment.amount, true)}`, GREEN, 700);
+  if ((payment.settled ?? 0) > 0) row('Settled (let go)', `− ${formatRupees(payment.settled ?? 0, true)}`, SLATE_500);
   y += 6;
   roundRect(labelX - 24, y, valueX - labelX + 44, 86, 16, NAVY);
   font(28, 700);

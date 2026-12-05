@@ -614,17 +614,16 @@ export function SalesListSection({ currentUser, onNavigate, showToast }: SalesLi
         canShare={!isStaff}
         showToast={showToast}
         onClose={() => setOldPaying(null)}
-        onReceived={(paid, received) => {
+        onReceived={(paid, received, settled) => {
           const customer = oldPaying;
           if (!customer) return;
           setPaidOnAccount((prev) => new Map(prev).set(customer.partyId, paid));
           setOldPaying(null);
+          const left = formatRupees(Math.max(0, customer.left - received - settled));
           showToast(
-            t('oldBalanceReceived', {
-              amount: formatRupees(received),
-              name: customer.name,
-              left: formatRupees(Math.max(0, customer.left - received)),
-            }),
+            received > 0
+              ? t('oldBalanceReceived', { amount: formatRupees(received), name: customer.name, left })
+              : t('settleSaved', { amount: formatRupees(settled), name: customer.name, left }),
             'success'
           );
         }}
@@ -1186,7 +1185,7 @@ export function BillDetailModal({
         canShare={canShare}
         showToast={showToast}
         onClose={() => setPayOpen(false)}
-        onReceived={(paidAmount, received) => {
+        onReceived={(paidAmount, received, settled) => {
           if (!full) return;
           setPayOpen(false);
           setFull({ ...full, paidAmount });
@@ -1194,7 +1193,9 @@ export function BillDetailModal({
           loadPayments(full.id);
           const left = Math.max(0, full.total - paidAmount);
           showToast(
-            left > 0
+            received === 0
+              ? t('settleSaved', { amount: formatRupees(settled), name: full.partyName || t('cashSale'), left: formatRupees(left) })
+              : left > 0
               ? t('paymentSavedLeft', { amount: formatRupees(received), left: formatRupees(left) })
               : t('paymentSavedClear', { amount: formatRupees(received) }),
             'success'
@@ -1360,7 +1361,7 @@ function BillDetailBody({
                     {formatBillDate(p.paymentDate)} · {formatIstTime(p.createdAt)}
                   </p>
                   <p className="text-sm text-slate-500">
-                    {p.mode === 'upi' ? t('pay_upi') : p.mode === 'cash' ? t('pay_cash') : p.mode}
+                    {p.mode === 'upi' ? t('pay_upi') : p.mode === 'cash' ? t('pay_cash') : p.mode === 'settled' ? t('pay_settled') : p.mode}
                     {p.createdBy && userNames[p.createdBy] ? ` · ${userNames[p.createdBy]}` : ''}
                   </p>
                 </div>

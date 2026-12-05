@@ -312,9 +312,11 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
   let side: SideItem[];
   if (payment) {
     // What was paid before, what came now; the balance still to pay goes beside the QR.
-    const earlier = Math.max(0, bill.paidAmount - payment.amount);
+    const settled = payment.settled ?? 0;
+    const earlier = Math.max(0, bill.paidAmount - payment.amount - settled);
     if (earlier > 0) total('Paid earlier', plainAmount(earlier));
     total('Received now', plainAmount(payment.amount), true);
+    if (settled > 0) total('Settled', plainAmount(settled));
     side = [{ label: 'Balance due', value: plainAmount(Math.max(0, due)), strong: due > 0 }];
   } else {
     side =
@@ -388,6 +390,7 @@ export function layoutPaymentReceipt(receipt: PaymentReceipt, settings: ShopSett
 
   if (receipt.dueBefore > 0) total('Due before', plainAmount(receipt.dueBefore));
   total('Received now', plainAmount(payment.amount), true);
+  if ((payment.settled ?? 0) > 0) total('Settled', plainAmount(payment.settled ?? 0));
   const payee = upiPayee(settings, options.billName?.trim() || settings.shopName);
   const qrShown = Boolean(options.showUpiQr && payee && dueAfter > 0);
   const side: SideItem[] = [{ label: 'Balance due', value: plainAmount(dueAfter), strong: dueAfter > 0 }];

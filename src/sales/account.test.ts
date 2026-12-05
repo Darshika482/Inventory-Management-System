@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountReceivable, buildCustomerAccount, planAccountPayment, type AccountPayment } from './account';
+import { accountReceivable, buildCustomerAccount, planAccountPayment, splitPaidSettled, type AccountPayment } from './account';
 import type { ShopInvoice } from './types';
 
 let n = 0;
@@ -161,5 +161,40 @@ describe('planAccountPayment', () => {
     });
     expect(acc.total).toBe(400_00);
     expect(accountReceivable(acc)).toBe(400_00);
+  });
+});
+
+describe('settling the rest of an account', () => {
+  it('the money clears the oldest parts first; what is left of each part is settled', () => {
+    const acc = buildCustomerAccount({
+      party: { openingBalance: 25 },
+      bills: [bill({ total: 16_50, billDate: '2026-10-01' })],
+      payments: [],
+    });
+    // Owes ₹0.25 old + ₹16.50 bill; pays ₹16, settles the ₹0.75 left.
+    const pieces = planAccountPayment(acc, accountReceivable(acc));
+    expect(splitPaidSettled(pieces, 16_00)).toEqual([
+      { paid: 25, settled: 0 },
+      { paid: 15_75, settled: 75 },
+    ]);
+    // Nothing received: all of it settled.
+    expect(splitPaidSettled(pieces, 0)).toEqual([
+      { paid: 0, settled: 25 },
+      { paid: 0, settled: 16_50 },
+    ]);
+  });
+
+  it('a settled old balance counts as cleared', () => {
+    const acc = buildCustomerAccount({
+      party: { openingBalance: 25 },
+      bills: [],
+      payments: [payment({ amount: 25, mode: 'settled' })],
+    });
+    expect(acc.oldLeft).toBe(0);
+    expect(acc.total).toBe(0);
+    expect(acc.parts).toEqual([
+      { kind: 'old', amount: 25 },
+      { kind: 'paidOld', amount: 25, paymentDate: '2026-10-10', mode: 'settled' },
+    ]);
   });
 });

@@ -71,6 +71,8 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
   const [viewing, setViewing] = useState<ShopParty | null>(null);
   // Owner: what each customer owes now (old balance + bills − paid on account).
   const [owed, setOwed] = useState<Map<string, number>>(() => new Map());
+  // Owner: money received without a bill (towards the old balance), by customer; null until loaded.
+  const [paidOld, setPaidOld] = useState<Map<string, number> | null>(null);
   const [settings, setSettings] = useState<ShopSettings | null>(savedCopy?.settings ?? null);
   const [userNames, setUserNames] = useState<Record<string, string>>({});
 
@@ -80,6 +82,7 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
       .then(([dueBills, paidOnAccount]) => {
         const rows = buildDueReminders({ parties: list, dueBills, paidOnAccount });
         setOwed(new Map(rows.filter((r) => r.partyId).map((r) => [r.partyId as string, r.total])));
+        setPaidOld(paidOnAccount);
       })
       .catch(() => {});
   };
@@ -135,6 +138,17 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
 
   if (isLoading) return <LoadingState />;
   if (loadError) return <ErrorState error={loadError} onRetry={load} />;
+
+  /**
+   * The old balance still to pay: what it was, less what was paid or settled
+   * towards it. Null for the owner until the payments are loaded, so a cleared
+   * old balance never shows as owed. Staff see the old balance as saved.
+   */
+  const oldLeft = (party: ShopParty): number | null => {
+    if (party.openingBalance <= 0 || !isOwner) return party.openingBalance;
+    if (!paidOld) return null;
+    return Math.max(0, party.openingBalance - (paidOld.get(party.id) ?? 0));
+  };
 
   const handleSaved = (party: ShopParty, isNew: boolean) => {
     setAllParties((prev) =>
@@ -194,25 +208,28 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
                         </span>
                       )}
                     </p>
-                    {isOwner && (owed.get(party.id) ?? 0) > 0 ? (
-                      <p className="text-sm font-semibold mt-0.5 text-red-700">
-                        {t('acctUdhaarLeft', { amount: formatRupees(owed.get(party.id) ?? 0) })}
-                        {party.openingBalance > 0 && (
-                          <span className="font-normal text-slate-500">
-                            {' · '}
-                            {t('remindOld', { amount: formatRupees(party.openingBalance) })}
-                          </span>
-                        )}
-                      </p>
-                    ) : party.openingBalance !== 0 && (
-                      <p
-                        className={`text-sm font-semibold mt-0.5 ${
-                          party.openingBalance > 0 ? 'text-red-700' : 'text-emerald-700'
-                        }`}
-                      >
-                        {t('oldBalance', { amount: formatRupees(party.openingBalance) })}
-                      </p>
-                    )}
+                    {(() => {
+                      const old = oldLeft(party);
+                      if (isOwner && (owed.get(party.id) ?? 0) > 0) {
+                        return (
+                          <p className="text-sm font-semibold mt-0.5 text-red-700">
+                            {t('acctUdhaarLeft', { amount: formatRupees(owed.get(party.id) ?? 0) })}
+                            {old !== null && old > 0 && (
+                              <span className="font-normal text-slate-500">
+                                {' · '}
+                                {t(old < party.openingBalance ? 'oldBalanceLeftShort' : 'remindOld', { amount: formatRupees(old) })}
+                              </span>
+                            )}
+                          </p>
+                        );
+                      }
+                      if (old === null || old === 0) return null;
+                      return (
+                        <p className={`text-sm font-semibold mt-0.5 ${old > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
+                          {t(old > 0 && old < party.openingBalance ? 'oldBalanceLeftShort' : 'oldBalance', { amount: formatRupees(old) })}
+                        </p>
+                      );
+                    })()}
                   </div>
                   <span className="shrink-0 px-2.5 py-1 text-xs font-bold rounded-full bg-slate-100 text-slate-600">
                     {t(`type_${party.partyType}`)}

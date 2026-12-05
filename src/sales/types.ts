@@ -69,6 +69,11 @@ export interface ShopParty {
 
 export type PaymentMode = 'cash' | 'upi' | 'credit' | 'partial';
 export type PaidMode = 'cash' | 'upi';
+/**
+ * How money is entered against udhaar: received (cash / UPI), or 'settled':
+ * the rest written off by the owner, cleared without money coming in.
+ */
+export type ReceiveMode = PaidMode | 'settled';
 
 export interface ShopInvoiceLine {
   itemId: string | null;

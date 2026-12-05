@@ -240,7 +240,8 @@ function udhaarSheets(data: CollectedData, udhaar: UdhaarResult, queuedSales: Sh
       str(p.note),
       str(p.created_at),
     ]),
-    footer: ['Total', '', '', sumBy(received, (p) => rupees(p.amount)), '', '', ''],
+    // Settled (let go) is listed but is not money received.
+    footer: ['Total', '', '', sumBy(received.filter((p) => p.mode !== 'settled'), (p) => rupees(p.amount)), '', '', ''],
   };
 
   return [list, billSheet, receivedSheet];

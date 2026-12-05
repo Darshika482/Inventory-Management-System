@@ -90,7 +90,7 @@ export function buildStatement({
         kind: 'payment',
         date: p.paymentDate,
         ref: 'Payment',
-        details: `Received${MODE[p.mode] ? ` (${MODE[p.mode]})` : ''}`,
+        details: p.mode === 'settled' ? 'Settled (let go)' : `Received${MODE[p.mode] ? ` (${MODE[p.mode]})` : ''}`,
         transport: '',
         biltyNo: '',
         amount: null,
