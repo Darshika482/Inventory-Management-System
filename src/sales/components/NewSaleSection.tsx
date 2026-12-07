@@ -154,6 +154,8 @@ const DRAFT_KEY = 'sale_draft';
 const EDIT_DRAFT_KEY = 'sale_edit_draft';
 /** Lets the Sale bills page open a bill here for changing. */
 export const EDIT_BILL_KEY = 'shop_edit_bill';
+/** Lets the Customers page start a new bill here for one customer (holds the customer's id). */
+export const NEW_BILL_FOR_KEY = 'shop_new_bill_for';
 const LAST_GST_KEY = 'shop_last_is_gst';
 /** Lets the Sale bills page open the bill that was just saved. */
 export const OPEN_BILL_KEY = 'shop_open_bill';
@@ -407,6 +409,30 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
     if (clientId) void startEdit(clientId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
+
+  // "New bill" on the Customers page: a new bill with that customer already chosen.
+  useEffect(() => {
+    let partyId: string | null = null;
+    try {
+      partyId = sessionStorage.getItem(NEW_BILL_FOR_KEY);
+      sessionStorage.removeItem(NEW_BILL_FOR_KEY);
+    } catch {
+      // Nothing was asked for.
+    }
+    if (!partyId) return;
+    // A change to a saved bill left open is put away; the bill being made stays.
+    if (draft.editOf) writeCache(EDIT_DRAFT_KEY, null);
+    const base = draft.editOf ? (readCache<Draft>(DRAFT_KEY) ?? EMPTY_DRAFT) : draft;
+    setDraft({ ...base, partyId });
+    setProblem(null);
+    setSaved(null);
+    setPrintState('idle');
+    const name = parties.find((p) => p.id === partyId)?.name;
+    if (base.lines.length > 0 && base.partyId !== partyId) {
+      showToast(t('newBillForKept', { name: name ?? '' }), 'info');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const edit = draft.editOf ?? null;
   // The date a new bill gets: today, or an earlier day the owner chose today.
