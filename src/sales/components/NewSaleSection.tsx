@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { User } from '../../types';
 import { AppModal } from '../../components/AppModal';
+import { DateField } from '../../components/DateField';
 import { FormError, FormInput } from '../../components/FormInput';
 import { describeDbError, type FriendlyError } from '../../lib/dbErrors';
 import { playSuccessChime, unlockSound } from '../../lib/sounds';
@@ -40,7 +41,7 @@ import {
 import { loadWithCache, readCache, shopListsCache, writeCache, type ShopLists } from '../cache';
 import { loadLocalFirst } from '../../lib/localFirst';
 import { computeBill, GST_RATES, type BillDiscount } from '../gst';
-import { billLabel, billTitle, fyFor, istToday } from '../fy';
+import { billLabel, billTitle, formatBillDate, fyFor, istToday } from '../fy';
 import { useT } from '../i18n';
 import { newId } from '../ids';
 import { displayName, unitLabel } from '../labels';
@@ -97,6 +98,13 @@ interface Draft {
   billGstRate?: number | null;
   /** Set while the owner changes a saved bill (it keeps its number and becomes the next version). */
   editOf?: EditTarget | null;
+  /**
+   * An earlier date the owner gave the new bill (YYYY-MM-DD), for a bill made
+   * after the day of the sale. Missing or null: today.
+   */
+  billDate?: string | null;
+  /** The day billDate was chosen. The next day the bill goes back to today's date. */
+  billDateSetOn?: string | null;
 }
 
 /** The saved bill being changed. */
@@ -133,6 +141,10 @@ const EMPTY_DRAFT: Draft = {
   paidMode: 'cash',
   billGstRate: null,
 };
+
+/** An empty bill that keeps the earlier date the owner chose, so several old bills can be made one after another. */
+const freshDraft = (prev: Draft): Draft =>
+  prev.billDate ? { ...EMPTY_DRAFT, billDate: prev.billDate, billDateSetOn: prev.billDateSetOn ?? null } : EMPTY_DRAFT;
 
 /** Rates offered for "GST on whole bill". */
 const WHOLE_BILL_GST_RATES = GST_RATES.filter((rate) => rate > 0);
@@ -397,6 +409,11 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
   }, [settings]);
 
   const edit = draft.editOf ?? null;
+  // The date a new bill gets: today, or an earlier day the owner chose today.
+  const today = istToday();
+  const pickedDate =
+    isOwner && !edit && draft.billDate && draft.billDate < today && draft.billDateSetOn === today ? draft.billDate : null;
+  const newBillDate = pickedDate ?? today;
   // A bill being changed has its own GST setting; a new bill follows the last one made.
   const isGst = edit ? edit.isGst : isGstSetting;
   const party = draft.partyId ? parties.find((p) => p.id === draft.partyId) ?? null : null;
@@ -460,6 +477,18 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
   }
 
   const updateDraft = (patch: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...patch }));
+
+  /** Owner only: the date for the new bill. Today (or no date) goes back to today. */
+  const setBillDate = (value: string) => {
+    const now = istToday();
+    if (!value || value >= now) {
+      updateDraft({ billDate: null, billDateSetOn: null });
+      return;
+    }
+    updateDraft({ billDate: value, billDateSetOn: now });
+    // A date in an earlier financial year numbers from that year's count.
+    if (fyFor(value) !== fyFor(now)) void refreshCounter('sale', fyFor(value), getDeviceSeries());
+  };
   const updateLine = (key: string, patch: Partial<DraftLine>) =>
     setDraft((prev) => ({ ...prev, lines: prev.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)) }));
 
@@ -516,7 +545,7 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
       setPrintState('idle');
       return;
     }
-    setDraft(EMPTY_DRAFT);
+    setDraft(freshDraft);
     setProblem(null);
     setSaved(null);
     setPrintState('idle');
@@ -556,7 +585,7 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
       return;
     }
 
-    const billDate = edit ? edit.billDate : istToday();
+    const billDate = edit ? edit.billDate : newBillDate;
     const paidAmount = received as number;
     const updateRateIds = new Set(
       isOwner
@@ -663,7 +692,7 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
     const number = billLabel(result.invoice.billNumber) ?? t('numberOnUpload');
     playSuccessChime();
     showToast(result.uploaded ? t('billSaved', { number }) : t('billSavedOffline', { number }), result.uploaded ? 'success' : 'info');
-    setDraft(EMPTY_DRAFT);
+    setDraft(freshDraft);
     setSaved(result);
     // Printing comes after the bill is safely saved, and never undoes it.
     if (print && !printStarted) void doPrint(result.invoice);
@@ -1024,6 +1053,42 @@ export function NewSaleSection({ currentUser, onNavigate, showToast }: NewSaleSe
               </span>
             </button>
           </section>
+
+          {/* Bill date: the owner can date a bill made later, e.g. from the notebook. */}
+          {isOwner && !edit && (
+            <section className="flex flex-wrap items-center gap-2">
+              <DateField
+                variant="chip"
+                label={t('billDateLabel')}
+                value={newBillDate}
+                onChange={setBillDate}
+                disableFuture
+                clearable={false}
+                texts={{ today: t('today'), yesterday: t('yesterday'), pickDay: t('billDatePick') }}
+                chipClassName={
+                  pickedDate
+                    ? 'border-amber-400 bg-amber-50 text-amber-900 font-bold'
+                    : 'border-slate-200 bg-white text-slate-600 font-semibold hover:border-slate-300'
+                }
+                chipContent={
+                  <span>
+                    {pickedDate
+                      ? t('billDateOld', { date: formatBillDate(pickedDate) })
+                      : t('billDateToday', { date: formatBillDate(today) })}
+                  </span>
+                }
+              />
+              {pickedDate && (
+                <button
+                  type="button"
+                  onClick={() => setBillDate('')}
+                  className="min-h-10 rounded-xl px-3 text-sm font-bold text-amber-700 hover:bg-amber-50 cursor-pointer"
+                >
+                  {t('billDateUseToday')}
+                </button>
+              )}
+            </section>
+          )}
 
           {/* Lines: one tidy list */}
           <section className="space-y-2">

@@ -149,3 +149,15 @@ export function formatIstTime(timestamp: string): string {
   if (isNaN(date.getTime())) return '';
   return date.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit' });
 }
+
+/**
+ * The time a bill was made, for showing next to its date. Empty for a bill
+ * the owner dated earlier than the day it was made, where today's time next
+ * to the old date would be wrong.
+ */
+export function billTimeLabel(bill: { billDate: string; createdAt: string }): string {
+  if (!bill.createdAt) return '';
+  const made = new Date(bill.createdAt);
+  if (isNaN(made.getTime()) || istToday(made) !== bill.billDate) return '';
+  return formatIstTime(bill.createdAt);
+}

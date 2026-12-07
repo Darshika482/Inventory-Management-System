@@ -2,7 +2,7 @@
  * A branded Akshay Traders bill, drawn on a canvas so it can be shared as an
  * image or wrapped into a PDF. Browser only.
  */
-import { billLabel, formatBillDate, formatIstTime } from '../fy';
+import { billLabel, billTimeLabel, formatBillDate, formatIstTime } from '../fy';
 import { formatQty, formatRupees, mulDivRound } from '../money';
 import { qrMatrix } from '../print/qr';
 import { upiLink, upiPayee, upiQrAmount } from '../print/receipt';
@@ -134,7 +134,9 @@ export async function drawBillCanvas(bill: ShopInvoice, settings: ShopSettings, 
   text(`Bill No: ${billLabel(bill.billNumber) ?? 'given on upload'}`, W - PAD, y - 14, 'right');
   font(24, 500);
   text(
-    payment ? `Bill date: ${formatBillDate(bill.billDate)}` : `${formatBillDate(bill.billDate)}  •  ${formatIstTime(bill.createdAt)}`,
+    payment
+      ? `Bill date: ${formatBillDate(bill.billDate)}`
+      : [formatBillDate(bill.billDate), billTimeLabel(bill)].filter(Boolean).join('  •  '),
     W - PAD,
     y + 22,
     'right',

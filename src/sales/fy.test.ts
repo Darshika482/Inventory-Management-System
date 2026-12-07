@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billCode, billLabel, billNumberFromCode, billSequence, formatBillNumber, fyFor, istToday } from './fy';
+import { billCode, billLabel, billTimeLabel, billNumberFromCode, billSequence, formatBillNumber, fyFor, istToday } from './fy';
 
 describe('financial year and bill numbers', () => {
   it('starts the year on 1 April', () => {
@@ -71,5 +71,18 @@ describe('bill codes', () => {
   it('keeps numbers it cannot code as they are', () => {
     expect(billLabel('OLD-17')).toBe('OLD-17');
     expect(billLabel(null)).toBeNull();
+  });
+});
+
+describe('billTimeLabel', () => {
+  it('shows the time for a bill made on its own date (India time)', () => {
+    expect(billTimeLabel({ billDate: '2026-10-01', createdAt: '2026-10-01T05:30:00Z' })).not.toBe('');
+  });
+  it('shows no time for a bill the owner dated earlier', () => {
+    expect(billTimeLabel({ billDate: '2026-09-28', createdAt: '2026-10-01T05:30:00Z' })).toBe('');
+  });
+  it('uses the India date, not UTC', () => {
+    // 7 pm UTC on 30 Sep is 12:30 am on 1 Oct in India.
+    expect(billTimeLabel({ billDate: '2026-10-01', createdAt: '2026-09-30T19:00:00Z' })).not.toBe('');
   });
 });

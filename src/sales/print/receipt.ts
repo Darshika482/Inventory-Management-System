@@ -6,7 +6,7 @@
  * Pure: no browser APIs, so it is unit tested.
  */
 import { formatQty, mulDivRound, type Paise } from '../money';
-import { billLabel, formatIstTime } from '../fy';
+import { billLabel, billTimeLabel, formatIstTime } from '../fy';
 import { receiptModeLabel, type PaymentReceipt, type ReceivedPayment } from '../paymentReceipt';
 import type { ShopInvoice, ShopSettings } from '../types';
 import { qrMatrix } from './qr';
@@ -239,7 +239,7 @@ export function layoutReceipt(bill: ShopInvoice, settings: ShopSettings, options
     spaced({ kind: 'text', text: `Payment mode: ${receiptModeLabel(payment.mode)}`, small: true });
   } else {
     spaced({ kind: 'pair', left: bill.partyName || 'Cash Sale', right: `Date: ${slashDate(bill.billDate)}`, small: true });
-    spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: formatIstTime(bill.createdAt), small: true });
+    spaced({ kind: 'pair', left: `Bill No: ${billLabel(bill.billNumber) ?? 'pending'}`, right: billTimeLabel(bill), small: true });
   }
   if (bill.partyGstin) spaced({ kind: 'text', text: `GSTIN: ${bill.partyGstin}`, small: true });
   // Which transport the goods went by.
