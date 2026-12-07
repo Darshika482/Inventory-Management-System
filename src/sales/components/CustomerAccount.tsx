@@ -5,7 +5,7 @@
  * the old balance, each payment towards it, and each bill with a balance.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, HandCoins, MessageCircle, Pencil, Phone, ReceiptText, Truck, User as UserIcon } from 'lucide-react';
+import { ChevronDown, ChevronUp, HandCoins, MessageCircle, Pencil, Phone, ReceiptText, ShoppingCart, Truck, User as UserIcon } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { describeDbError, type FriendlyError } from '../../lib/dbErrors';
@@ -41,6 +41,8 @@ interface CustomerAccountModalProps {
   onClose: () => void;
   /** Opens the customer's details for changing. */
   onEditDetails?: (party: ShopParty) => void;
+  /** Starts a new bill for this customer on the bill screen. */
+  onNewBill?: (party: ShopParty) => void;
   /** The host page draws the bill detail sheet (with print, share, receive payment). */
   renderBillDetail: (detail: AccountBillDetail) => React.ReactNode;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
@@ -54,6 +56,7 @@ export function CustomerAccountModal({
   settings,
   onClose,
   onEditDetails,
+  onNewBill,
   renderBillDetail,
   showToast,
   onChanged,
@@ -156,6 +159,16 @@ export function CustomerAccountModal({
       fullHeight
     >
       <div className="space-y-4" data-testid="customer-account">
+        {onNewBill && (
+          <ActionButton
+            tone="amber"
+            icon={<ShoppingCart className="h-5 w-5" />}
+            label={t('newBillFor', { name: party.name })}
+            onClick={() => onNewBill(party)}
+            className="w-full"
+            data-testid="account-new-bill"
+          />
+        )}
         {isLoading && !account?.bills.length ? (
           <LoadingState />
         ) : problem ? (

@@ -17,7 +17,7 @@ import {
 import { buildDueReminders } from '../reminders';
 import { CustomerAccountModal } from './CustomerAccount';
 import { BillDetailModal } from './SalesListSection';
-import { EDIT_BILL_KEY } from './NewSaleSection';
+import { EDIT_BILL_KEY, NEW_BILL_FOR_KEY } from './NewSaleSection';
 import { shopCacheStore, writeCache } from '../cache';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { loadLocalFirst } from '../../lib/localFirst';
@@ -150,6 +150,19 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
     return Math.max(0, party.openingBalance - (paidOld.get(party.id) ?? 0));
   };
 
+  /** Opens the bill screen with a new bill for this customer. */
+  const startBill = onNavigate
+    ? (party: ShopParty) => {
+        try {
+          sessionStorage.setItem(NEW_BILL_FOR_KEY, party.id);
+        } catch {
+          showToast(t('newBillForFailed'), 'error');
+          return;
+        }
+        onNavigate('shop-new-sale');
+      }
+    : undefined;
+
   const handleSaved = (party: ShopParty, isNew: boolean) => {
     setAllParties((prev) =>
       (isNew ? [...prev, party] : prev.map((p) => (p.id === party.id ? party : p))).sort((a, b) =>
@@ -254,6 +267,7 @@ export function ShopPartiesSection({ currentUser, onNavigate, showToast }: ShopP
         showToast={showToast}
         onClose={() => setViewing(null)}
         onEditDetails={(party) => setEditing(party)}
+        onNewBill={startBill}
         onChanged={() => loadOwed(allParties)}
         renderBillDetail={({ bill, onClose, onPaid, onBilty }) => (
           <BillDetailModal

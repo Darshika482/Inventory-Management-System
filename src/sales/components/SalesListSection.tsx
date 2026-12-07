@@ -38,7 +38,7 @@ import { PaymentReceiptSheet } from './PaymentReceiptSheet';
 import { pastBillPaymentReceipt, type PaymentReceipt } from '../paymentReceipt';
 import { loadWithCache } from '../cache';
 import { loadLocalFirst, localCopy } from '../../lib/localFirst';
-import { billLabel, billTitle, formatBillDate, formatIstTime, istToday } from '../fy';
+import { billLabel, billTimeLabel, billTitle, formatBillDate, formatIstTime, istToday } from '../fy';
 import { useT } from '../i18n';
 import { unitLabel } from '../labels';
 import { formatQty, formatRupees, mulDivRound, paiseToInput } from '../money';
@@ -1066,7 +1066,7 @@ export function BillDetailModal({
       open={Boolean(bill)}
       onClose={onClose}
       title={(full && billTitle(full)) ?? (bill && billTitle(bill)) ?? t('numberOnUpload')}
-      description={bill ? `${formatBillDate(bill.billDate)} · ${formatIstTime(bill.createdAt)}` : undefined}
+      description={bill ? [formatBillDate(bill.billDate), billTimeLabel(bill)].filter(Boolean).join(' · ') : undefined}
       icon={<ReceiptText className="h-5 w-5" />}
     >
       {problem ? (

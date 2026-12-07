@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { CalendarDays, X } from 'lucide-react';
 import {
   addDays,
@@ -26,6 +26,16 @@ interface DateFieldProps {
   disableFuture?: boolean;
   placeholder?: string;
   hint?: string;
+  /** 'chip': a small one-line button instead of a full-width labelled box. */
+  variant?: 'field' | 'chip';
+  /** What the chip shows (variant 'chip' only). */
+  chipContent?: ReactNode;
+  /** Extra classes for the chip button. */
+  chipClassName?: string;
+  /** Show the Clear button. */
+  clearable?: boolean;
+  /** Words on the picker, for screens shown in another language. */
+  texts?: { today?: string; yesterday?: string; clear?: string; pickDay?: string };
 }
 
 export function DateField({
@@ -39,6 +49,11 @@ export function DateField({
   disableFuture = false,
   placeholder = 'Pick a date',
   hint,
+  variant = 'field',
+  chipContent,
+  chipClassName = '',
+  clearable = true,
+  texts = {},
 }: DateFieldProps) {
   const today = useMemo(startOfToday, []);
   const maxDate = disableFuture ? today : null;
@@ -54,10 +69,10 @@ export function DateField({
 
   const shortcuts = useMemo(
     () => [
-      { label: 'Today', date: today },
-      { label: 'Yesterday', date: addDays(today, -1) },
+      { label: texts.today ?? 'Today', date: today },
+      { label: texts.yesterday ?? 'Yesterday', date: addDays(today, -1) },
     ],
-    [today]
+    [today, texts.today, texts.yesterday]
   );
 
   const openPicker = () => {
@@ -113,7 +128,7 @@ export function DateField({
           );
         })}
 
-        {selected && (
+        {selected && clearable && (
           <button
             type="button"
             onClick={() => {
@@ -122,7 +137,7 @@ export function DateField({
             }}
             className="ml-auto rounded-full px-3 py-2 text-[0.8rem] font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
           >
-            Clear
+            {texts.clear ?? 'Clear'}
           </button>
         )}
       </div>
@@ -149,6 +164,40 @@ export function DateField({
       )}
     </div>
   );
+
+  const surface = (
+    <CalendarSurface
+      open={open}
+      onClose={() => setOpen(false)}
+      triggerRef={triggerRef}
+      title={label}
+      subtitle={selected ? formatWeekday(selected) : (texts.pickDay ?? 'Tap a day to choose')}
+      desktopWidth={360}
+    >
+      {body}
+    </CalendarSurface>
+  );
+
+  if (variant === 'chip') {
+    return (
+      <>
+        <button
+          ref={triggerRef}
+          type="button"
+          disabled={disabled}
+          onClick={openPicker}
+          aria-label={label}
+          className={`inline-flex items-center gap-2 rounded-xl border px-3 min-h-10 text-sm text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 ${
+            open ? `bg-white ring-4 ${styles.ring}` : ''
+          } ${chipClassName}`}
+        >
+          <CalendarDays className="h-4 w-4 shrink-0" />
+          {chipContent ?? (selected ? formatLong(selected) : placeholder)}
+        </button>
+        {surface}
+      </>
+    );
+  }
 
   return (
     <div className="space-y-1.5">
@@ -199,16 +248,7 @@ export function DateField({
 
       {hint && <p className="text-xs font-medium text-slate-400">{hint}</p>}
 
-      <CalendarSurface
-        open={open}
-        onClose={() => setOpen(false)}
-        triggerRef={triggerRef}
-        title={label}
-        subtitle={selected ? formatWeekday(selected) : 'Tap a day to choose'}
-        desktopWidth={360}
-      >
-        {body}
-      </CalendarSurface>
+      {surface}
     </div>
   );
 }
